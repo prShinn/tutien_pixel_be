@@ -19,6 +19,9 @@ All REST errors are JSON `{ ok:false, error:string, code, details?, requestId? }
 - `REALM_TOO_LOW`, `INVALID_EQUIPMENT_SLOT`, `ITEM_ALREADY_EQUIPPED`, `EQUIPMENT_NOT_FOUND`: equipment precondition failed.
 - `SKILL_NOT_FOUND`, `SKILL_ROOT_MISMATCH`, `SKILL_NOT_LEARNED`, `INVALID_SKILL_LOADOUT`, `PASSIVE_SKILL_NOT_EQUIPPABLE`: skill mutation failed.
 - `SKILL_AUTO_ASSIGNED` (409): kỹ năng COMMON không học/gán được; ô 1 tự gán theo loại vũ khí, combat chỉ chấp nhận đúng kỹ năng common đang được tự gán.
+- `SKILL_PROFESSION_MISMATCH` (403): kỹ năng không thuộc nghề nhân vật.
+- `INVALID_PROFESSION` (400), `PROFESSION_ALREADY_SET` (409): chọn nghề không hợp lệ hoặc nhân vật đã có nghề.
+- `WEAPON_PROFESSION_MISMATCH` (403): vũ khí không hợp nghề. `ITEM_RETIRED` (409): loại vũ khí đã ngừng sử dụng (búa, chùy).
 - `QUEST_NOT_FOUND`, `QUEST_NOT_AVAILABLE`, `QUEST_NOT_ACTIVE`, `QUEST_NOT_READY`, `QUEST_REWARD_INVALID`: quest use case failed.
 - `WORLD_NOT_FOUND`, `WORLD_EXISTS`, `WORLD_INVALID`, `WORLD_CODE_IMMUTABLE`, `INVALID_PORTAL_POSITION`, `PORTAL_NOT_FOUND`: admin world edit failed.
 - `INVALID_CONTENT_COLLECTION`, `CONTENT_READ_ONLY`, `CONTENT_ID_REQUIRED`, `CONTENT_EXISTS`, `CONTENT_NOT_FOUND`, `CONTENT_ID_MISMATCH`: admin content operation failed.

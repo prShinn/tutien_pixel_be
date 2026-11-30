@@ -16,7 +16,8 @@ function validateRequest(requestId, itemCode, quantity, catalog, operation) {
     throw new DomainError('ITEM_NOT_SELLABLE', 'Vật phẩm Kỳ Trân Các không thể bán lại bằng Xu', 400);
   }
   const price = operation === 'BUY_ITEM' ? Number(definition.giaMua) : Number(definition.giaBan);
-  if (!Number.isSafeInteger(price) || price < 0 || (operation === 'BUY_ITEM' && price <= 0)) {
+  // Búa/chùy đã bỏ khỏi game: không bán ra nữa, người chơi vẫn bán lại được món đang có.
+  if (!Number.isSafeInteger(price) || price < 0 || (operation === 'BUY_ITEM' && (price <= 0 || definition.retired))) {
     const code = operation === 'BUY_ITEM' ? 'ITEM_NOT_BUYABLE' : 'ITEM_NOT_SELLABLE';
     throw new DomainError(code, operation === 'BUY_ITEM' ? 'Vật phẩm này không thể mua' : 'Vật phẩm này không thể bán', 400);
   }

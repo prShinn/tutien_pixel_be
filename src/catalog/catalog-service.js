@@ -1,6 +1,11 @@
 const seed = require('../data/mock-data');
 const { BALANCE, deriveStats, resolvePassiveModifiers, effectiveMaxVitals, describeEquipment, combatPower } = require('../data/balance');
-const { autoCommonSkillCode, rootLoadout } = require('../skills/skill-loadout');
+const { autoCommonSkillCode, rootLoadout, matchesRoot, rootPassiveCodes } = require('../skills/skill-loadout');
+const { createProfessionSkills } = require('../data/profession-skills');
+const { describeImbue } = require('../skills/root-imbue');
+
+// Búa và chùy đã bỏ khỏi game (Đại ca chốt 2026-11-30): giữ catalog cho Admin, không bán/rơi/trang bị.
+const RETIRED_WEAPON_KINDS = new Set(['hammer', 'mace']);
 
 const clone = (value) => structuredClone(value);
 
@@ -27,6 +32,8 @@ const weaponProfiles = {
   mace: { style: 'mace', range: 26, damageType: 'PHYS', cooldownMs: 880, damageMultiplier: 1.2 },
   hammer: { style: 'hammer', range: 24, damageType: 'PHYS', cooldownMs: 1050, damageMultiplier: 1.4 },
   spear: { style: 'spear', range: 36, damageType: 'PHYS', scalingStat: 'str', cooldownMs: 760, damageMultiplier: 1.05 },
+  wand: { style: 'staff', range: 56, damageType: 'MAGIC', scalingStat: 'ene' },
+  book: { style: 'staff', range: 56, damageType: 'MAGIC', scalingStat: 'ene' },
   staff: { style: 'staff', range: 56, damageType: 'MAGIC', scalingStat: 'ene', cooldownMs: 850, damageMultiplier: 1 },
   bow: { style: 'bow', range: 72, damageType: 'PHYS', scalingStat: 'agi', cooldownMs: 760, damageMultiplier: 1 },
   crossbow: { style: 'crossbow', range: 70, damageType: 'PHYS', scalingStat: 'str', cooldownMs: 1000, damageMultiplier: 1.3 },
@@ -42,7 +49,7 @@ function weaponAttack(item) {
 
 function createCatalogService() {
   let items = clone(seed.items);
-  let skills = clone(seed.skills);
+  let skills = [...clone(seed.skills), ...createProfessionSkills()];
   let monsters = clone(seed.monsterDefs || []);
   let alchemyRecipes = clone(seed.alchemyRecipes || []);
   const lootTables = new Map(Object.entries(clone(seed.lootTables || {})));
@@ -60,7 +67,10 @@ function createCatalogService() {
     result.rarity = String(result.rarity || 'NORMAL').toUpperCase();
     result.itemLevel = Math.max(1, Math.floor(Number(result.itemLevel || ((Number(result.requiredRealmStt || 1)) * 10))));
     if (String(item.type || item.loai).toUpperCase() === 'EQUIPMENT') result.equipmentInfo = describeEquipment(result);
-    if (item.slot === 'weapon') result.basicAttack = weaponAttack(item);
+    if (item.slot === 'weapon') {
+      result.basicAttack = weaponAttack(item);
+      if (RETIRED_WEAPON_KINDS.has(result.basicAttack.style)) result.retired = true;
+    }
     return result;
   }
   return {
@@ -85,10 +95,14 @@ function createCatalogService() {
     getSkillsForPlayer: async (playerService, userId) => {
       const player = await playerService.snapshot(userId);
       return {
-        skills: clone(skills),
+        // Nhân vật có nghề chỉ thấy kỹ năng của nghề (đòn cơ bản + 6 kỹ năng) và nội tại linh căn.
+        skills: clone(player.profession
+          ? skills.filter((skill) => (skill.profession === player.profession && (skill.linhCan === 'COMMON' || matchesRoot(skill, player.linhCan)))
+            || (skill.category === 'PASSIVE' && skill.linhCan === player.linhCan))
+          : skills.filter((skill) => !skill.profession)),
         learnedSkills: player.learnedSkills || [],
-        equippedSkills: rootLoadout(player.equippedSkills, skills, player.linhCan || 'KIM'),
-        autoSkill: autoCommonSkillCode(player.equipment, skills),
+        equippedSkills: rootLoadout(player.equippedSkills, skills, player.linhCan || 'KIM', player.profession),
+        autoSkill: autoCommonSkillCode(player.equipment, skills, player.profession),
         playerVersion: player.version,
       };
     },
@@ -195,15 +209,17 @@ function createCatalogService() {
       }));
       const learnedSkills = player.learnedSkills || [];
       // Ô 2..5: chỉ kỹ năng chủ động đúng linh căn (dữ liệu cũ còn common/khác hệ bị lọc khi đọc).
-      const equippedSkills = rootLoadout(player.equippedSkills, skills, player.linhCan || 'KIM');
+      const equippedSkills = rootLoadout(player.equippedSkills, skills, player.linhCan || 'KIM', player.profession);
       // Ô 1: kỹ năng common tự gán theo vũ khí; `skills` trả theo đúng thứ tự ô trên HUD.
-      const autoSkill = autoCommonSkillCode(equipment, skills);
+      const autoSkill = autoCommonSkillCode(equipment, skills, player.profession);
       const equippedSkillDefinitions = [autoSkill, ...equippedSkills]
         .map((code) => skills.find((skill) => skill.code === code))
         .filter(Boolean)
         .map((skill, index) => (index === 0 && skill.code === autoSkill ? { ...skill, autoAssigned: true } : skill));
       const derivedStats = deriveStats(player.stats || {}, equipment);
-      const passive = resolvePassiveModifiers(skills, learnedSkills, player.linhCan);
+      // Nội tại linh căn tự cấp theo linh căn, không phụ thuộc nghề hay việc đã học.
+      const passiveSources = [...new Set([...learnedSkills, ...rootPassiveCodes(skills, player.linhCan)])];
+      const passive = resolvePassiveModifiers(skills, passiveSources, player.linhCan);
       const effectiveVitals = effectiveMaxVitals(player, derivedStats, passive);
       const hasVitalsContext = player.maxHp != null || player.maxMp != null || player.stats != null
         || Object.values(equipment).some(Boolean) || learnedSkills.length > 0;
@@ -216,7 +232,7 @@ function createCatalogService() {
         tuViLenCap: player.tuViLenCap || player.canhGioi?.tuViTienCap || 1,
         stats: player.stats || {},
         equipment,
-        learnedSkills,
+        learnedSkills: passiveSources,
       });
       const legacyEquipment = {
         vuKhi: equipment.weapon,
@@ -238,6 +254,8 @@ function createCatalogService() {
         learnedSkills,
         equippedSkills,
         autoSkill,
+        profession: player.profession || null,
+        rootImbue: player.profession ? describeImbue(player.linhCan || 'KIM') : null,
         skills: equippedSkillDefinitions,
         derivedStats,
         ...(hasVitalsContext ? {

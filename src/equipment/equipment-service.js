@@ -3,6 +3,13 @@ const { validateRequestId } = require('../inventory/inventory-service');
 
 const EQUIPMENT_SLOTS = new Set(['weapon', 'armor', 'pants', 'boots', 'hat', 'gloves', 'ring', 'amulet', 'belt', 'gem']);
 
+const { PROFESSIONS } = require('../data/profession-skills');
+
+// Một nguồn sự thật cho vũ khí theo nghề: src/data/profession-skills.js.
+const WEAPONS_BY_PROFESSION = Object.freeze(Object.fromEntries(
+  Object.entries(PROFESSIONS).map(([code, meta]) => [code, new Set(meta.weaponKinds)]),
+));
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function createEquipmentService({ store, catalog, players }) {
@@ -25,6 +32,10 @@ function createEquipmentService({ store, catalog, players }) {
     if (!EQUIPMENT_SLOTS.has(slot)) throw new DomainError('INVALID_EQUIPMENT_SLOT', 'Vị trí trang bị không hợp lệ');
     // Vị trí do client gửi chỉ được trùng với vị trí khai báo trong catalog của chính món đồ đó.
     if (itemSlot && slot !== itemSlot) throw new DomainError('INVALID_EQUIPMENT_SLOT', 'Trang bị này không dùng được ở vị trí đã chọn', 409);
+    if (item.retired) throw new DomainError('ITEM_RETIRED', 'Loại vũ khí này đã ngừng sử dụng', 409);
+    if (slot === 'weapon' && player.profession && !WEAPONS_BY_PROFESSION[player.profession]?.has(item.weaponKind || item.basicAttack?.style)) {
+      throw new DomainError('WEAPON_PROFESSION_MISMATCH', 'Vũ khí không phù hợp với nghề nhân vật', 403);
+    }
     const playerRealmStt = Number(player.canhGioi?.stt || 1);
     const requiredRealmStt = Math.max(1, Number(item.requiredRealmStt || 1));
     if (playerRealmStt < requiredRealmStt) throw new DomainError('REALM_TOO_LOW', 'Cảnh giới chưa đủ để trang bị', 409);

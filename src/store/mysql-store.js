@@ -156,7 +156,7 @@ function createMysqlStore(config) {
       }
     });
   }
-  async function healthCheck() { await pool.query('SELECT 1'); return true; }
+  async function healthCheck() { await pool.query('SELECT profession FROM players LIMIT 0'); return true; }
   async function findUserByUsername(username) {
     const [rows] = await pool.execute('SELECT id, username, password_hash AS passwordHash, role, status, created_at AS createdAt FROM users WHERE username = ? LIMIT 1', [username]);
     return rows[0] || null;
@@ -832,7 +832,7 @@ function createMysqlStore(config) {
   }
 
   async function snapshotWith(connection, userId) {
-    const [players] = await connection.execute('SELECT id, user_id AS userId, name, gender, linh_can AS linhCan, realm_code AS realmCode, realm_stage AS realmStage, tu_vi AS tuVi, tu_vi_linh_can AS tuViLinhCan, hp, max_hp AS maxHp, mp, max_mp AS maxMp, map_code AS mapCode, x, y, position_version AS positionVersion, version, str_stat AS str, agi_stat AS agi, vit_stat AS vit, ene_stat AS ene, unspent_points AS unspentPoints, inventory_capacity AS inventoryCapacity FROM players WHERE user_id = ? LIMIT 1', [userId]);
+    const [players] = await connection.execute('SELECT id, user_id AS userId, name, gender, linh_can AS linhCan, profession, realm_code AS realmCode, realm_stage AS realmStage, tu_vi AS tuVi, tu_vi_linh_can AS tuViLinhCan, hp, max_hp AS maxHp, mp, max_mp AS maxMp, map_code AS mapCode, x, y, position_version AS positionVersion, version, str_stat AS str, agi_stat AS agi, vit_stat AS vit, ene_stat AS ene, unspent_points AS unspentPoints, inventory_capacity AS inventoryCapacity FROM players WHERE user_id = ? LIMIT 1', [userId]);
     const player = players[0];
     if (!player) throw new DomainError('PLAYER_NOT_FOUND', 'Chưa tạo nhân vật', 404);
     const [[wallet]] = await connection.query('SELECT xu, linh_thach AS linhThach FROM wallets WHERE player_id = ? LIMIT 1', [player.id]);
@@ -907,7 +907,7 @@ function createMysqlStore(config) {
         const [existing] = await connection.execute('SELECT id FROM players WHERE user_id = ? FOR UPDATE', [userId]);
         if (existing.length) { const result = await snapshotWith(connection, userId); await connection.commit(); return result; }
         const stats = player.stats || { str: 5, agi: 5, vit: 5, ene: 5 };
-        await connection.execute('INSERT INTO players (id, user_id, name, gender, linh_can, realm_code, realm_stage, tu_vi, tu_vi_linh_can, hp, max_hp, mp, max_mp, map_code, x, y, version, str_stat, agi_stat, vit_stat, ene_stat, unspent_points) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [player.id, userId, player.name, player.gender, player.linhCan, player.realmCode, player.realmStage, player.tuVi, player.tuViLinhCan, player.hp, player.maxHp, player.mp, player.maxMp, player.mapCode, player.x, player.y, player.version, stats.str, stats.agi, stats.vit, stats.ene, 0]);
+        await connection.execute('INSERT INTO players (id, user_id, name, gender, linh_can, profession, realm_code, realm_stage, tu_vi, tu_vi_linh_can, hp, max_hp, mp, max_mp, map_code, x, y, version, str_stat, agi_stat, vit_stat, ene_stat, unspent_points) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [player.id, userId, player.name, player.gender, player.linhCan, player.profession ?? null, player.realmCode, player.realmStage, player.tuVi, player.tuViLinhCan, player.hp, player.maxHp, player.mp, player.maxMp, player.mapCode, player.x, player.y, player.version, stats.str, stats.agi, stats.vit, stats.ene, 0]);
         await connection.execute('INSERT INTO wallets (player_id, xu, linh_thach, version) VALUES (?, 50, 0, 1)', [player.id]);
         await connection.execute('INSERT INTO currency_ledger (id, player_id, currency_type, reason, amount, balance_after, reference_type, reference_id, idempotency_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(3))', [`led_${crypto.randomUUID()}`, player.id, 'XU', 'REWARD', 50, 50, 'SYSTEM', 'PLAYER_CREATE', 'PLAYER_CREATE']);
         for (const skillCode of player.initialLearnedSkills || []) {
@@ -1479,10 +1479,8 @@ function createMysqlStore(config) {
     });
   }
 
-  async function unequipItem(userId, requestId, slot) {
-    const intent = { operation: 'UNEQUIP_ITEM', slot };
-    return playerMutation(userId, requestId, intent, async (connection, player) => {
-      assertPlayerAlive(player, 'tháo trang bị');
+  // Chuyển trang bị đang mặc ở `slot` về túi (dùng chung cho tháo đồ và chọn nghề). Túi đầy → INVENTORY_FULL.
+  async function moveEquippedToInventory(connection, player, slot) {
       const [[equippedInst]] = await connection.query(
         "SELECT id, item_code AS itemCode FROM item_instances WHERE owner_player_id = ? AND location = 'EQUIPPED' AND equipped_slot = ? FOR UPDATE",
         [player.id, slot],
@@ -1511,7 +1509,43 @@ function createMysqlStore(config) {
         returnedInstanceId = created.instanceId;
       }
       await connection.execute('DELETE FROM player_equipment WHERE player_id = ? AND slot = ?', [player.id, slot]);
-      return { type: 'equipment_unequipped', slot, itemId: itemCode, instanceId: returnedInstanceId };
+      return { itemCode, instanceId: returnedInstanceId };
+  }
+
+  async function unequipItem(userId, requestId, slot) {
+    const intent = { operation: 'UNEQUIP_ITEM', slot };
+    return playerMutation(userId, requestId, intent, async (connection, player) => {
+      assertPlayerAlive(player, 'tháo trang bị');
+      const moved = await moveEquippedToInventory(connection, player, slot);
+      return { type: 'equipment_unequipped', slot, itemId: moved.itemCode, instanceId: moved.instanceId };
+    });
+  }
+
+  // Nhân vật cũ (profession NULL) chọn nghề đúng 1 lần: ghi nghề, cấp kỹ năng khởi đầu, thay loadout,
+  // tháo vũ khí sai nghề về túi. Toàn bộ trong 1 transaction; túi đầy thì rollback.
+  async function chooseProfession(userId, requestId, profession, { learnedSkills, equippedSkills, unequipWeaponCode = null }) {
+    const intent = { operation: 'CHOOSE_PROFESSION', profession };
+    return playerMutation(userId, requestId, intent, async (connection, player) => {
+      const [[row]] = await connection.query('SELECT profession FROM players WHERE id = ? FOR UPDATE', [player.id]);
+      if (row?.profession) throw new DomainError('PROFESSION_ALREADY_SET', 'Nhân vật đã chọn nghề', 409);
+      let unequippedWeapon = null;
+      if (unequipWeaponCode) {
+        const [[inst]] = await connection.query("SELECT item_code AS itemCode FROM item_instances WHERE owner_player_id = ? AND location = 'EQUIPPED' AND equipped_slot = 'weapon' FOR UPDATE", [player.id]);
+        const [[legacy]] = await connection.query("SELECT item_code AS itemCode FROM player_equipment WHERE player_id = ? AND slot = 'weapon' FOR UPDATE", [player.id]);
+        if ((inst?.itemCode || legacy?.itemCode) !== unequipWeaponCode) throw new DomainError('PLAYER_STATE_CHANGED', 'Trang bị đã thay đổi, hãy tải lại rồi thử lại', 409);
+        const moved = await moveEquippedToInventory(connection, player, 'weapon');
+        unequippedWeapon = { itemCode: moved.itemCode, instanceId: moved.instanceId };
+      }
+      await connection.execute('UPDATE players SET profession = ? WHERE id = ?', [profession, player.id]);
+      for (const code of learnedSkills) {
+        await connection.execute('INSERT IGNORE INTO player_skills (player_id, skill_code) VALUES (?, ?)', [player.id, code]);
+      }
+      await connection.execute('DELETE FROM player_equipped_skills WHERE player_id = ?', [player.id]);
+      for (const [index, code] of equippedSkills.entries()) {
+        await connection.execute('INSERT INTO player_equipped_skills (player_id, slot, skill_code) VALUES (?, ?, ?)', [player.id, index + 1, code]);
+      }
+      const [learned] = await connection.execute('SELECT skill_code AS skillCode FROM player_skills WHERE player_id = ? ORDER BY learned_at, skill_code', [player.id]);
+      return { profession, learnedSkills: learned.map((entry) => entry.skillCode), equippedSkills, unequippedWeapon };
     });
   }
 
@@ -2543,7 +2577,7 @@ function createMysqlStore(config) {
     });
   }
 
-  return { init, backfillLegacyEquipment, healthCheck, bindCatalog, findUserByUsername, findUserById, insertUser, upsertAdminUser, saveRefreshToken, rotateRefreshToken, revokeRefreshToken, playerSnapshot, createPlayer, buyItem, sellItem, useInventoryItem, allocateStats, updatePlayerName, savePlayerPosition, updateVitals, respawn, pickupGroundItem, equipItem, unequipItem, enhanceEquipment, listEnhanceLogs, learnSkill, equipSkills, replayBreakthrough, breakthrough, replayAlchemy, brewAlchemy, listAlchemyLogs, questSnapshot, questAction, applyQuestEvent, listWalletLedger, listPlayerMail, claimPlayerMail, sendPlayerMail, getRetentionState, claimDailyCheckin, listAdminWorlds, saveAdminWorlds, deleteAdminWorld, listAdminContentRecords, pageAdminCatalog, getAdminContentRecord, listAdminAccounts, pageAdminAccounts, updateUserStatus, updateUserRole, resetUserPassword, mutateAdminContent, listAdminSkillVfx, mutateSkillVfx, close: () => pool.end() };
+  return { init, backfillLegacyEquipment, healthCheck, bindCatalog, findUserByUsername, findUserById, insertUser, upsertAdminUser, saveRefreshToken, rotateRefreshToken, revokeRefreshToken, playerSnapshot, createPlayer, buyItem, sellItem, useInventoryItem, allocateStats, updatePlayerName, savePlayerPosition, updateVitals, respawn, pickupGroundItem, equipItem, unequipItem, chooseProfession, enhanceEquipment, listEnhanceLogs, learnSkill, equipSkills, replayBreakthrough, breakthrough, replayAlchemy, brewAlchemy, listAlchemyLogs, questSnapshot, questAction, applyQuestEvent, listWalletLedger, listPlayerMail, claimPlayerMail, sendPlayerMail, getRetentionState, claimDailyCheckin, listAdminWorlds, saveAdminWorlds, deleteAdminWorld, listAdminContentRecords, pageAdminCatalog, getAdminContentRecord, listAdminAccounts, pageAdminAccounts, updateUserStatus, updateUserRole, resetUserPassword, mutateAdminContent, listAdminSkillVfx, mutateSkillVfx, close: () => pool.end() };
 }
 
 module.exports = { createMysqlStore, canonicalJson };

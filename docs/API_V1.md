@@ -104,6 +104,7 @@ Response excerpt sau commit (PlayerDTO đầy đủ còn có các alias compatib
 | POST | `/api/player` | `name`, optional `stats`, `gender`, `linhCan` | `PlayerDTO` and compatibility `{ player }` |
 | POST | `/api/player/respawn` | `requestId` | `{ ok, player, result }`; only a dead player can respawn |
 | PUT | `/api/player/:id` | `{ name }` only | `PlayerDTO`; owner required |
+| POST | `/api/player/profession` | `requestId`, `profession` (`MELEE`/`ARCHER`/`MAGE`) | `{ ok, player, result: { profession, learnedSkills, equippedSkills, unequippedWeapon } }`; chỉ cho nhân vật chưa có nghề |
 | POST | `/api/player/stats/allocate` | `requestId`, `stat`, optional `amount` | `{ stats, unspentStatPoints, derivedStats, player }` |
 | GET | `/api/catalog/items` | - | `{ items }` (shop compatibility) |
 | GET | `/api/shop/premium` | - | `{ ok, items[] }` (Kỳ Trân Các items priced in `LINH_THACH`) |

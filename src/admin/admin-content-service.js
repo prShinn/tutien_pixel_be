@@ -1,5 +1,6 @@
 const { DomainError } = require('../domain');
 const { BALANCE } = require('../data/balance');
+const { PROFESSIONS, createProfessionSkills } = require('../data/profession-skills');
 const { QUEST_DEFINITIONS } = require('../quests/quest-catalog');
 const { validateQuestDefinition } = require('../quests/quest-service');
 
@@ -25,7 +26,8 @@ const VALID_PASSIVE_MODIFIERS = new Set([
 ]);
 const MAX_SKILL_DAMAGE_MULTIPLIER = 50;
 const seed = require('../data/mock-data');
-const PAGED = { items: seed.items, monsters: seed.monsterDefs || [], skills: seed.skills };
+// Kỹ năng nghề được sinh từ data/profession-skills.js; Admin cần thấy và sửa được như kỹ năng seed.
+const PAGED = { items: seed.items, monsters: seed.monsterDefs || [], skills: [...seed.skills, ...createProfessionSkills()] };
 const READ_ONLY = new Set(['accounts', 'npcs']);
 
 function recordId(collection, record) {
@@ -348,8 +350,14 @@ function parseSkill(input, catalog, { existing = false } = {}) {
     throw new DomainError('INVALID_SKILL', 'Tên kỹ năng dài 1-80 ký tự');
   }
   const linhCan = String(input.linhCan || 'COMMON').trim().toUpperCase();
-  if (linhCan !== 'COMMON' && !catalog.getRootByCode(linhCan)) {
-    throw new DomainError('INVALID_SKILL', `Linh căn không hợp lệ: ${linhCan}`);
+  // Kỹ năng nghề (Mô hình A) mang profession + linhCan 'ANY' (mọi linh căn, linh căn chỉ ấn hệ).
+  const profession = input.profession == null || String(input.profession).trim() === ''
+    ? null : String(input.profession).trim().toUpperCase();
+  if (profession && !Object.hasOwn(PROFESSIONS, profession)) {
+    throw new DomainError('INVALID_SKILL', `Nghề không hợp lệ: ${profession}`);
+  }
+  if (linhCan === 'ANY' ? !profession : (linhCan !== 'COMMON' && !catalog.getRootByCode(linhCan))) {
+    throw new DomainError('INVALID_SKILL', linhCan === 'ANY' ? 'Linh căn ANY chỉ dùng cho kỹ năng có nghề' : `Linh căn không hợp lệ: ${linhCan}`);
   }
   const tier = input.tier == null ? 1 : Number(input.tier);
   const type = String(input.type || 'COMMON').trim().toUpperCase();
@@ -404,6 +412,7 @@ function parseSkill(input, catalog, { existing = false } = {}) {
     code,
     name,
     linhCan,
+    profession,
     tier,
     type,
     category,

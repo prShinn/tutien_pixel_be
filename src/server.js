@@ -161,7 +161,7 @@ async function createApp() {
     }
     const dependencies = { mysql: mysqlReady ? 'ready' : 'unavailable' };
     if (realtimeAdapter.enabled) dependencies.redis = redisReady ? 'ready' : 'unavailable';
-    const readiness = { dependencies, realtime: roomCluster.enabled ? 'redis-room-owners' : 'single-process' };
+    const readiness = { dependencies, capabilities: { professionsV1: mysqlReady }, realtime: roomCluster.enabled ? 'redis-room-owners' : 'single-process' };
     if (!mysqlReady || !redisReady) return res.status(503).json({ ok: false, ...readiness });
     return res.json({ ok: true, ...readiness });
   });

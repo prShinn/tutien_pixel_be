@@ -110,21 +110,19 @@ test('in combat the auto common skill works without being learned, other common 
   );
 });
 
-test('new characters learn and equip only skills of their own root', async () => {
-  for (const root of ['KIM', 'HOA', 'AM']) {
-    const roots = allSkills.filter((skill) => skill.linhCan === root);
-    assert.ok(roots.length >= 6, `${root} should have root skills`);
-  }
+test('new characters start with tier-1 profession skills and their root passive', async () => {
   const { createPlayerService } = require('../src/player');
   let created;
   const store = { async createPlayer(_userId, player) { created = player; return { ...player, inventory: [], equipment: {} }; } };
   const world = { getDefault: () => ({ code: 'start', spawnX: 1, spawnY: 1, jsonMap: [[0, 0], [0, 0]] }), getByCode: () => null };
   const players = createPlayerService({ store, catalog, world });
-  await players.create('u1', { name: 'Thu Kiem', gender: 'MALE', linhCan: 'HOA', stats: { str: 10, agi: 5, vit: 10, ene: 5 } }).catch(() => {});
+  await players.create('u1', { name: 'Thu Kiem', gender: 'MALE', linhCan: 'HOA', profession: 'ARCHER', stats: { str: 10, agi: 5, vit: 10, ene: 5 } }).catch(() => {});
   assert.ok(created, 'createPlayer should be called');
   const byCode = new Map(allSkills.map((skill) => [skill.code, skill]));
-  assert.ok(created.initialLearnedSkills.every((code) => byCode.get(code).linhCan === 'HOA'), 'no common skills are learned');
-  assert.ok(created.initialEquippedSkills.length >= 1 && created.initialEquippedSkills.every((code) => byCode.get(code).linhCan === 'HOA'));
+  assert.deepEqual(created.initialEquippedSkills, ['CT_LIEN_CHAU', 'CT_XUYEN_PHONG']);
+  const learned = created.initialLearnedSkills.map((code) => byCode.get(code));
+  assert.ok(learned.every((skill) => (skill.profession === 'ARCHER' && skill.linhCan === 'ANY') || (skill.category === 'PASSIVE' && skill.linhCan === 'HOA')));
+  assert.equal(learned.filter((skill) => skill.category === 'PASSIVE').length, 1);
 });
 
 test('playerChangedLocal pushes updated autoSkill and skills over player_state_update', async (t) => {

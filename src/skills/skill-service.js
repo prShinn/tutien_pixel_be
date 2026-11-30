@@ -1,6 +1,6 @@
 const { DomainError } = require('../domain');
 const { validateRequestId } = require('../inventory/inventory-service');
-const { MAX_ROOT_SKILL_SLOTS, autoCommonSkillCode } = require('./skill-loadout');
+const { MAX_ROOT_SKILL_SLOTS, autoCommonSkillCode, matchesRoot } = require('./skill-loadout');
 
 function createSkillService({ store, catalog, players }) {
   async function learn(userId, input) {
@@ -11,7 +11,8 @@ function createSkillService({ store, catalog, players }) {
     // Kỹ năng common do hệ thống tự gán theo vũ khí; người chơi chỉ lĩnh hội kỹ năng của linh căn mình.
     if (skill.linhCan === 'COMMON') throw new DomainError('SKILL_AUTO_ASSIGNED', 'Kỹ năng common được tự gán theo vũ khí, không cần lĩnh hội', 409);
     const player = await players.snapshot(userId);
-    if (skill.linhCan !== player.linhCan) throw new DomainError('SKILL_ROOT_MISMATCH', 'Kỹ năng không thuộc linh căn nhân vật', 403);
+    if ((skill.profession || null) !== (player.profession || null)) throw new DomainError('SKILL_PROFESSION_MISMATCH', 'Kỹ năng không thuộc nghề nhân vật', 403);
+    if (!matchesRoot(skill, player.linhCan)) throw new DomainError('SKILL_ROOT_MISMATCH', 'Kỹ năng không thuộc linh căn nhân vật', 403);
     const requiredRealmStt = Math.max(1, Number(skill.tier || 1));
     const playerRealmStt = Number(player.canhGioi?.stt || 1);
     if (playerRealmStt < requiredRealmStt) throw new DomainError('REALM_TOO_LOW', 'Cảnh giới chưa đủ để lĩnh hội kỹ năng', 409);
@@ -44,14 +45,17 @@ function createSkillService({ store, catalog, players }) {
       throw new DomainError('PASSIVE_SKILL_NOT_EQUIPPABLE', 'Kỹ năng nội tại không nằm trong loadout chủ động', 409);
     }
     if (selected.some((skill) => skill.linhCan === 'COMMON')) {
-      throw new DomainError('SKILL_AUTO_ASSIGNED', 'Ô kỹ năng common được tự gán theo vũ khí; chỉ chọn kỹ năng linh căn', 409);
+      throw new DomainError('SKILL_AUTO_ASSIGNED', 'Ô 1 (đòn cơ bản) được tự gán; chỉ chọn kỹ năng nghề/linh căn cho ô 2–5', 409);
     }
     const player = await players.snapshot(userId);
-    if (selected.some((skill) => skill.linhCan !== player.linhCan)) {
+    if (selected.some((skill) => (skill.profession || null) !== (player.profession || null))) {
+      throw new DomainError('SKILL_PROFESSION_MISMATCH', 'Kỹ năng không thuộc nghề nhân vật', 403);
+    }
+    if (selected.some((skill) => !matchesRoot(skill, player.linhCan))) {
       throw new DomainError('SKILL_ROOT_MISMATCH', 'Chỉ được trang bị kỹ năng thuộc linh căn nhân vật', 403);
     }
     const mutation = await store.equipSkills(userId, input.requestId, skillCodes);
-    const autoSkill = autoCommonSkillCode(player.equipment, skills);
+    const autoSkill = autoCommonSkillCode(player.equipment, skills, player.profession);
     return {
       equippedSkills: mutation.result.equippedSkills,
       autoSkill,

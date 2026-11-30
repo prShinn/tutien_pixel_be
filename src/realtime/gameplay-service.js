@@ -4,7 +4,8 @@ const { validateRequestId } = require('../inventory/inventory-service');
 const { BALANCE, deriveStats, resolveEquipmentModifiers, resolvePassiveModifiers, effectiveMaxVitals, mitigateDamage, affinityProfile, affinityCritBonus, elementalStrength } = require('../data/balance');
 const { createWorldRuntime } = require('./world-runtime');
 const { findMonsterRoute, clearMonsterSegment } = require('./monster-route');
-const { autoCommonSkillCode } = require('../skills/skill-loadout');
+const { autoCommonSkillCode, matchesRoot, rootPassiveCodes } = require('../skills/skill-loadout');
+const { imbueFor, imbuedVfxForm } = require('../skills/root-imbue');
 
 const BASE_MOVEMENT_SPEED = 44;
 const PICKUP_RANGE = 22;
@@ -402,6 +403,7 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
       name: fresh.name,
       gender: fresh.gender,
       linhCan: fresh.linhCan,
+      profession: fresh.profession,
       realmCode: fresh.realmCode,
       realmStage: fresh.realmStage,
       tangTuVi: fresh.realmStage,
@@ -847,7 +849,10 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
   }
 
   function combatModifiers(session) {
-    return resolvePassiveModifiers(catalog.listSkills(), session.learnedSkills, session.linhCan);
+    const skills = catalog.listSkills();
+    // Nội tại linh căn tự cấp theo linh căn (khớp catalog.decoratePlayer).
+    const sources = [...new Set([...(session.learnedSkills || []), ...rootPassiveCodes(skills, session.linhCan)])];
+    return resolvePassiveModifiers(skills, sources, session.linhCan);
   }
 
   function syncEffectiveVitals(session, baseSnapshot = null) {
@@ -953,10 +958,11 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
   function requirePlayerSkill(session, skillCode) {
     const skill = skillByCode(skillCode);
     // Ô 1: kỹ năng common hệ thống tự gán theo vũ khí đang cầm, không cần học hay chọn.
-    const autoAssigned = skillCode === autoCommonSkillCode(session.equipment, catalog.listSkills());
+    const autoAssigned = skillCode === autoCommonSkillCode(session.equipment, catalog.listSkills(), session.profession);
     if (!autoAssigned) {
+      if ((skill.profession || null) !== (session.profession || null)) throw new DomainError('SKILL_PROFESSION_MISMATCH', 'Kỹ năng không thuộc nghề nhân vật', 403);
       if (skill.linhCan === 'COMMON') throw new DomainError('SKILL_AUTO_ASSIGNED', 'Kỹ năng common chỉ dùng qua ô tự gán theo vũ khí', 409);
-      if (skill.linhCan !== session.linhCan) throw new DomainError('SKILL_ROOT_MISMATCH', 'Kỹ năng không thuộc linh căn nhân vật', 403);
+      if (!matchesRoot(skill, session.linhCan)) throw new DomainError('SKILL_ROOT_MISMATCH', 'Kỹ năng không thuộc linh căn nhân vật', 403);
       if (!(session.learnedSkills || []).includes(skillCode)) throw new DomainError('SKILL_NOT_LEARNED', 'Nhân vật chưa học kỹ năng này', 409);
       if (!(session.equippedSkills || []).includes(skillCode)) throw new DomainError('SKILL_NOT_EQUIPPED', 'Kỹ năng chưa được trang bị', 409);
     }
@@ -1012,8 +1018,10 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
     const scalingKey = skill?.scalingStat || basicAttack?.scalingStat || (magic ? 'ene' : 'str');
     const scaling = Number(session.stats?.[scalingKey] || 0);
     const buffs = currentBuffs(session);
-    const rootDamageBonus = skill?.linhCan === session.linhCan ? passive.skillDamagePct : 0;
-    const multiplier = skill ? Math.max(0.1, Number(skill.satThuong || 0)) * (1 + rootDamageBonus) : 1;
+    const rootDamageBonus = skill && matchesRoot(skill, session.linhCan) ? passive.skillDamagePct : 0;
+    // Ấn hệ linh căn (Mô hình A): cộng sát thương cho kỹ năng nghề.
+    const imbueDamage = Number(imbueFor(skill, session.linhCan)?.damagePct || 0);
+    const multiplier = skill ? Math.max(0.1, Number(skill.satThuong || 0)) * (1 + rootDamageBonus + imbueDamage) : 1;
     const defense = Math.max(0, Number(monster.def || 0) * 2)
       * (activeStatus(monster, 'armor_break') ? 0.75 : 1)
       * (magic ? 1 : 1 - Math.min(0.75, passive.pDefPenPct))
@@ -1045,7 +1053,7 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
     for (const entry of table) {
       if (Math.random() > Number(entry.chance || 0)) continue;
       const definition = items.find((item) => item.id === entry.itemId || item.maDo === entry.itemId);
-      if (!definition) continue;
+      if (!definition || definition.retired) continue;
       const minimum = Math.max(1, Math.floor(Number(entry.min || 1)));
       const maximum = Math.max(minimum, Math.floor(Number(entry.max || minimum)));
       const count = crypto.randomInt(minimum, maximum + 1);
@@ -1129,7 +1137,8 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
       const monster = runtime.getMonster(mapCode, targetId);
       if (!monster || monster.dead) throw new DomainError('TARGET_NOT_FOUND', 'Mục tiêu không tồn tại hoặc đã bị hạ', 404);
       const basicAttack = skill ? null : session.equipment?.weapon?.basicAttack;
-      const range = skill ? Math.max(1, Number(skill.range || 5)) * SKILL_RANGE_SCALE : (basicAttack?.range ?? BASIC_ATTACK_RANGE);
+      const imbue = imbueFor(skill, session.linhCan);
+      const range = skill ? Math.max(1, Number(skill.range || 5) + Number(imbue?.rangeBonus || 0)) * SKILL_RANGE_SCALE : (basicAttack?.range ?? BASIC_ATTACK_RANGE);
       if (Math.hypot(monster.x - session.x, monster.y - session.y) > range) throw new DomainError('TARGET_OUT_OF_RANGE', 'Mục tiêu nằm ngoài tầm đánh', 409);
       const needsLineOfSight = skill?.requiresLineOfSight || ['staff', 'spear', 'bow', 'crossbow'].includes(basicAttack?.style);
       const map = needsLineOfSight ? world.getByCode(mapCode) : null;
@@ -1176,6 +1185,7 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
         const updated = runtime.damageMonster(mapCode, target.id, hit.damage);
         if (!updated) continue;
         applyMonsterStatus(target, skill, passive, socket);
+        if (imbue?.effect) applyMonsterStatus(target, { effect: imbue.effect, effectVal: imbue.effectVal, thoiGianBuff: imbue.duration }, passive, socket);
         updates.push({ ...updated, statusEffects: target.statusEffects || [] });
         hits.push({ targetId: target.id, ...hit, hp: updated.hp, maxHp: updated.maxHp, dead: updated.dead, miss: false });
         if (updated.dead) killed.push(target);
@@ -1188,6 +1198,8 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
         targetId,
         skillCode: skill?.code,
         skillName: skill?.name,
+        ...(skill ? { profession: session.profession, linhCan: session.linhCan, vfxForm: imbuedVfxForm(skill, session.linhCan), dienRong: skill.dienRong } : {}),
+        ...(imbue ? { imbue: { linhCan: session.linhCan, label: imbue.label, effect: imbue.effect || null } } : {}),
         attackStyle: skill ? undefined : (basicAttack?.style || 'melee'),
         mp,
         cooldownMs,

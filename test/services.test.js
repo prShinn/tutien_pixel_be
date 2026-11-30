@@ -169,7 +169,7 @@ test('player creation ignores client-controlled wallet, location, vitals and pro
     world: { getDefault: () => start, getByCode: () => start },
   });
   await service.create('u1', {
-    name: 'Tester', gender: 'MALE', linhCan: 'KIM', stats: { str: 15, agi: 5, vit: 5, ene: 5 },
+    name: 'Tester', gender: 'MALE', linhCan: 'KIM', profession: 'MELEE', stats: { str: 15, agi: 5, vit: 5, ene: 5 },
     xu: 999999, hp: 999999, mp: 999999, mapCode: 'admin_map', x: 900, y: 900,
     realmCode: 'NHAT_TON', tuVi: 999999, inventory: [{ id: 'THIEN_TAI_DIA_BAO', count: 99 }],
   });

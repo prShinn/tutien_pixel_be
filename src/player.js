@@ -2,6 +2,8 @@ const { DomainError } = require('./domain');
 const crypto = require('node:crypto');
 const { breakthroughThreshold } = require('./data/balance');
 const { validateRequestId } = require('./inventory/inventory-service');
+const { starterLoadout } = require('./skills/skill-loadout');
+const { PROFESSIONS } = require('./data/profession-skills');
 
 const statKeys = ['str', 'agi', 'vit', 'ene'];
 const minCreationStat = 5;
@@ -28,6 +30,8 @@ function createPlayerService({ store, catalog, world }) {
     if (!['MALE', 'FEMALE'].includes(gender)) throw new DomainError('INVALID_GENDER', 'Giới tính nhân vật không hợp lệ');
     const root = catalog.getRootByCode(String(input.linhCan || 'KIM').toUpperCase());
     if (!root) throw new DomainError('INVALID_ROOT', 'Linh căn không tồn tại trong catalog');
+    const profession = input.profession ?? null;
+    if (!Object.hasOwn(PROFESSIONS, String(profession))) throw new DomainError('INVALID_PROFESSION', 'Nghề nghiệp không hợp lệ');
     const startingWorld = world.getDefault();
     const spawnTile = startingWorld?.jsonMap?.[startingWorld.spawnY]?.[startingWorld.spawnX];
     if (!realm || !startingWorld || !Number.isSafeInteger(startingWorld.spawnX) || !Number.isSafeInteger(startingWorld.spawnY)
@@ -35,20 +39,15 @@ function createPlayerService({ store, catalog, world }) {
       throw new DomainError('STARTING_CONTENT_UNAVAILABLE', 'Chưa có cảnh giới hoặc bản đồ khởi đầu hợp lệ', 503);
     }
     const stats = normalizeCreationStats(input.stats);
-    const allSkills = catalog.listSkills();
-    const rootSkills = allSkills.filter((skill) => skill.linhCan === root.id && String(skill.category || 'ACTIVE').toUpperCase() !== 'PASSIVE');
-    // Kỹ năng common không cần học: ô 1 được hệ thống tự gán theo vũ khí (skill-loadout.js).
-    const initialLearnedSkills = [
-      ...rootSkills.slice(0, 2),
-      ...allSkills.filter((skill) => skill.linhCan === root.id && String(skill.category || '').toUpperCase() === 'PASSIVE'),
-    ].map((skill) => skill.code);
-    // Ô 2..5 nhận kỹ năng linh căn đã học; khởi đầu trang bị 2 kỹ năng đầu, các ô còn lại mở khi học thêm.
-    const initialEquippedSkills = rootSkills.slice(0, 2).map((skill) => skill.code);
+    // Mô hình A: kỹ năng theo nghề. Khởi đầu lĩnh hội + gán 2 kỹ năng nghề tier 1 và nội tại linh căn;
+    // ô 1 (đòn cơ bản Ngũ Hành của nghề) tự gán, các kỹ năng còn lại mở dần theo cảnh giới.
+    const { learnedSkills: initialLearnedSkills, equippedSkills: initialEquippedSkills } = starterLoadout(catalog.listSkills(), profession, root.id);
     const created = await store.createPlayer(userId, {
       id: `plr_${crypto.randomUUID()}`,
       name,
       gender,
       linhCan: root.id,
+      profession,
       stats,
       initialLearnedSkills,
       initialEquippedSkills,
@@ -96,6 +95,21 @@ function createPlayerService({ store, catalog, world }) {
   }
 
   async function snapshot(userId) { return decorate(await store.playerSnapshot(userId)); }
+
+  // Nhân vật cũ (profession NULL) chọn nghề 1 lần. Vũ khí đang mặc sai nghề được tháo về túi.
+  async function chooseProfession(userId, input) {
+    validateRequestId(input?.requestId);
+    const profession = typeof input?.profession === 'string' ? input.profession.trim().toUpperCase() : '';
+    if (!Object.hasOwn(PROFESSIONS, profession)) throw new DomainError('INVALID_PROFESSION', 'Nghề nghiệp không hợp lệ');
+    const current = await snapshot(userId);
+    if (current.profession) throw new DomainError('PROFESSION_ALREADY_SET', 'Nhân vật đã chọn nghề', 409);
+    const weapon = current.equipment?.weapon;
+    const weaponKind = weapon?.weaponKind || weapon?.basicAttack?.style;
+    const unequipWeaponCode = weapon && !PROFESSIONS[profession].weaponKinds.includes(weaponKind) ? weapon.itemCode : null;
+    const loadout = starterLoadout(catalog.listSkills(), profession, current.linhCan || 'KIM');
+    const mutation = await store.chooseProfession(userId, input.requestId, profession, { ...loadout, unequipWeaponCode });
+    return { ok: true, player: decorate(mutation.player), result: mutation.result };
+  }
 
   async function power(userId) {
     const player = await snapshot(userId);
@@ -165,7 +179,7 @@ function createPlayerService({ store, catalog, world }) {
     return store.listWalletLedger(userId, { currency, limit, cursor: query?.cursor || null });
   }
 
-  return { create, snapshot, decorate, power, allocateStats, update, respawn, walletLedger };
+  return { create, snapshot, chooseProfession, decorate, power, allocateStats, update, respawn, walletLedger };
 }
 
 module.exports = { createPlayerService };
