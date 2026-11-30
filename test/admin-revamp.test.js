@@ -149,7 +149,7 @@ test('admin items store weaponKind lowercase so remote staff/bow profiles stay i
   const item = catalog.getItemByCode('STAFF_ADMIN_TEST');
   assert.equal(item.weaponKind, 'staff');
   assert.equal(item.basicAttack?.style, 'staff');
-  assert.equal(item.basicAttack?.range, 56);
+  assert.equal(item.basicAttack?.range, 104);
 });
 
 test('admin lootTables CRUD validates items, chance, min/max and hot-reloads catalog', async () => {

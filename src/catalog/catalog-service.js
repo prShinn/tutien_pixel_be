@@ -23,13 +23,13 @@ const legacyWeaponKinds = new Map([
 ]);
 const weaponProfiles = {
   sword: { style: 'sword', range: 26, damageType: 'PHYS', scalingStat: 'str', cooldownMs: 700, damageMultiplier: 1 },
-  blade: { style: 'blade', range: 26, damageType: 'PHYS', scalingStat: 'agi', cooldownMs: 570, damageMultiplier: 0.9 },
+  blade: { style: 'blade', range: 26, damageType: 'PHYS', scalingStat: 'agi', cooldownMs: 600, damageMultiplier: 0.9 },
   mace: { style: 'mace', range: 26, damageType: 'PHYS', cooldownMs: 880, damageMultiplier: 1.2 },
   hammer: { style: 'hammer', range: 24, damageType: 'PHYS', cooldownMs: 1050, damageMultiplier: 1.4 },
   spear: { style: 'spear', range: 36, damageType: 'PHYS', scalingStat: 'str', cooldownMs: 760, damageMultiplier: 1.05 },
-  staff: { style: 'staff', range: 56, damageType: 'MAGIC', scalingStat: 'ene', cooldownMs: 850, damageMultiplier: 1 },
-  bow: { style: 'bow', range: 72, damageType: 'PHYS', scalingStat: 'agi', cooldownMs: 760, damageMultiplier: 1 },
-  crossbow: { style: 'crossbow', range: 70, damageType: 'PHYS', scalingStat: 'str', cooldownMs: 1000, damageMultiplier: 1.3 },
+  staff: { style: 'staff', range: 104, damageType: 'MAGIC', scalingStat: 'ene', cooldownMs: 920, damageMultiplier: 1 },
+  bow: { style: 'bow', range: 120, damageType: 'PHYS', scalingStat: 'agi', cooldownMs: 880, damageMultiplier: 1 },
+  crossbow: { style: 'crossbow', range: 115, damageType: 'PHYS', scalingStat: 'str', cooldownMs: 1150, damageMultiplier: 1.3 },
   melee: { style: 'melee', range: 26, damageType: 'PHYS' },
 };
 
@@ -202,7 +202,7 @@ function createCatalogService() {
         .map((code) => skills.find((skill) => skill.code === code))
         .filter(Boolean)
         .map((skill, index) => (index === 0 && skill.code === autoSkill ? { ...skill, autoAssigned: true } : skill));
-      const derivedStats = deriveStats(player.stats || {}, equipment);
+      const derivedStats = deriveStats(player.stats || {}, equipment, player.profession);
       const passive = resolvePassiveModifiers(skills, learnedSkills, player.linhCan);
       const effectiveVitals = effectiveMaxVitals(player, derivedStats, passive);
       const hasVitalsContext = player.maxHp != null || player.maxMp != null || player.stats != null

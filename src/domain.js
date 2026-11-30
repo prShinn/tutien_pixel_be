@@ -59,6 +59,7 @@ function publicPlayer(player, wallet, inventory, equipment = {}, learnedSkills =
     tuViHienTai: player.tuVi,
     x: player.x, y: player.y, positionVersion: player.positionVersion, version: player.version, stats: player.stats,
     unspentStatPoints: player.unspentPoints || 0,
+    profession: player.profession || null,
     derivedStats: player.derivedStats,
     wallet: { xu: wallet?.xu || 0, linhThach: wallet?.linhThach || 0 },
     xu: wallet?.xu || 0,

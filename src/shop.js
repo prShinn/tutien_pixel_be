@@ -55,7 +55,33 @@ function createShopService({ store, catalog, players }) {
     };
   }
 
-  return { listCatalog, listPremiumCatalog, buy, sell };
+  const MAX_SELL_BATCH = 25;
+  async function sellBatch(userId, requestId, entries) {
+    if (!Array.isArray(entries) || entries.length < 1 || entries.length > MAX_SELL_BATCH) {
+      throw new DomainError('INVALID_BATCH', `Mỗi lần bán từ 1 đến ${MAX_SELL_BATCH} dòng vật phẩm`, 400);
+    }
+    const seen = new Set();
+    const lines = entries.map((entry) => {
+      const cleanInstanceId = entry?.instanceId != null ? String(entry.instanceId).trim() : '';
+      if (cleanInstanceId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanInstanceId)) {
+        throw new DomainError('INVALID_INSTANCE_ID', 'instanceId không hợp lệ', 400);
+      }
+      const { definition, item } = validateRequest(requestId, entry?.itemCode, entry?.quantity, catalog, 'SELL_ITEM');
+      if (item.sellPrice <= 0) throw new DomainError('ITEM_NOT_SELLABLE', `${definition.name || definition.id} không thể bán`, 400);
+      const key = cleanInstanceId || definition.id;
+      if (seen.has(key)) throw new DomainError('INVALID_BATCH', 'Một vật phẩm chỉ được xuất hiện một lần trong lệnh bán', 400);
+      seen.add(key);
+      return { itemCode: definition.id, count: entry.quantity, item, instanceId: cleanInstanceId || null };
+    });
+    const soldPlayer = await store.sellItems(userId, requestId, lines);
+    const price = Number(soldPlayer?._sellTotal) || 0;
+    return {
+      player: players.decorate(soldPlayer),
+      result: { type: 'sold_batch', lines: lines.length, quantity: lines.reduce((sum, line) => sum + line.count, 0), currency: 'XU', price },
+    };
+  }
+
+  return { listCatalog, listPremiumCatalog, buy, sell, sellBatch };
 }
 
 module.exports = { createShopService };

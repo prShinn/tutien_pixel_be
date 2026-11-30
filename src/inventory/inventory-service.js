@@ -61,11 +61,14 @@ function createInventoryService({ store, catalog, players }) {
     throw new DomainError('ITEM_USE_NOT_SUPPORTED', 'Vật phẩm này chưa hỗ trợ sử dụng', 409);
   }
 
-  async function mutate(userId, requestId, itemCode, operation, mode) {
+  async function mutate(userId, requestId, itemCode, operation, mode, quantity = 1) {
     validateRequestId(requestId);
+    const count = quantity == null ? 1 : Number(quantity);
+    if (!Number.isSafeInteger(count) || count < 1 || count > 99) throw new DomainError('INVALID_QUANTITY', 'Số lượng phải từ 1 đến 99');
     const item = findItem(itemCode);
     const effect = effectFor(item, mode);
-    const mutation = await store.useInventoryItem(userId, requestId, item.id, operation, effect);
+    if (count > 1 && effect.kind !== 'cultivation') throw new DomainError('INVALID_QUANTITY', 'Vật phẩm này chỉ dùng từng cái một');
+    const mutation = await store.useInventoryItem(userId, requestId, item.id, operation, effect, count);
     return { player: players.decorate(mutation.player), result: mutation.result };
   }
 
@@ -73,11 +76,16 @@ function createInventoryService({ store, catalog, players }) {
     return mutate(userId, requestId, itemCode, 'ITEM_USE', 'USE');
   }
 
-  function absorb(userId, requestId, itemCode) {
-    return mutate(userId, requestId, itemCode, 'CULTIVATION_ABSORB', 'ABSORB');
+  function absorb(userId, requestId, itemCode, quantity = 1) {
+    return mutate(userId, requestId, itemCode, 'CULTIVATION_ABSORB', 'ABSORB', quantity);
   }
 
-  return { use, absorb };
+  async function sort(userId) {
+    const player = await store.sortInventory(userId);
+    return { player: players.decorate(player), result: { type: 'sorted', moved: Number(player?._moved || 0) } };
+  }
+
+  return { use, absorb, sort };
 }
 
 module.exports = { createInventoryService, validateRequestId };

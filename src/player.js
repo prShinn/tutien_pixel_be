@@ -1,10 +1,12 @@
 const { DomainError } = require('./domain');
 const crypto = require('node:crypto');
-const { breakthroughThreshold } = require('./data/balance');
+const { breakthroughThreshold, professionOf, defaultProfessionFor } = require('./data/balance');
 const { validateRequestId } = require('./inventory/inventory-service');
 
 const statKeys = ['str', 'agi', 'vit', 'ene'];
 const minCreationStat = 5;
+// Vũ khí tân thủ phát theo nghề (chỉ bỏ vào túi).
+const STARTER_WEAPON_CODE = 'WEAPON_KIEM_GO';
 const creationBonusPoints = 10;
 
 function normalizeCreationStats(value) {
@@ -35,6 +37,11 @@ function createPlayerService({ store, catalog, world }) {
       throw new DomainError('STARTING_CONTENT_UNAVAILABLE', 'Chưa có cảnh giới hoặc bản đồ khởi đầu hợp lệ', 503);
     }
     const stats = normalizeCreationStats(input.stats);
+    // Ai vào tu tiên cũng có nghề: không gửi thì gán mặc định theo chỉ số; đã gửi thì phải đúng mã.
+    const rawProfession = input.profession == null || input.profession === '' ? null : input.profession;
+    const profession = rawProfession === null ? defaultProfessionFor(stats)
+      : typeof rawProfession === 'string' ? rawProfession.toUpperCase() : null;
+    if (!professionOf(profession)) throw new DomainError('INVALID_PROFESSION', 'Nghề nghiệp không hợp lệ');
     const allSkills = catalog.listSkills();
     const rootSkills = allSkills.filter((skill) => skill.linhCan === root.id && String(skill.category || 'ACTIVE').toUpperCase() !== 'PASSIVE');
     // Kỹ năng common không cần học: ô 1 được hệ thống tự gán theo vũ khí (skill-loadout.js).
@@ -44,14 +51,18 @@ function createPlayerService({ store, catalog, world }) {
     ].map((skill) => skill.code);
     // Ô 2..5 nhận kỹ năng linh căn đã học; khởi đầu trang bị 2 kỹ năng đầu, các ô còn lại mở khi học thêm.
     const initialEquippedSkills = rootSkills.slice(0, 2).map((skill) => skill.code);
+    const starterWeapon = catalog.getItemByCode(professionOf(profession)?.starterWeapon || STARTER_WEAPON_CODE);
+    const initialItems = starterWeapon?.slot === 'weapon' ? [starterWeapon.id] : [];
     const created = await store.createPlayer(userId, {
       id: `plr_${crypto.randomUUID()}`,
       name,
       gender,
       linhCan: root.id,
+      profession,
       stats,
       initialLearnedSkills,
       initialEquippedSkills,
+      initialItems,
       realmCode: realm.code,
       realmStage: 1,
       tuVi: 0,

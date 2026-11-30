@@ -3,8 +3,8 @@ const { combatPower, breakthroughThreshold, minimumBreakthroughOvr, breakthrough
 const { validateRequestId } = require('../inventory/inventory-service');
 
 function createCultivationService({ store, catalog, players, inventory, randomRate = null }) {
-  async function absorb(userId, requestId, itemCode) {
-    return inventory.absorb(userId, requestId, itemCode);
+  async function absorb(userId, requestId, itemCode, quantity = 1) {
+    return inventory.absorb(userId, requestId, itemCode, quantity);
   }
 
   async function breakthrough(userId, requestId, options = {}) {

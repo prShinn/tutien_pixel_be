@@ -317,6 +317,7 @@ const items = [
   { id: "WEAPON_THUONG_TRUC", maDo: "WEAPON_THUONG_TRUC", name: "Trường Thương Trúc", tenDo: "Trường Thương Trúc", icon: "🔱", img: "./assets/items/equipment/weapon_thuong_truc.svg", type: "EQUIPMENT", loai: "EQUIPMENT", slot: "weapon", weaponKind: "spear", requiredRealmStt: 1, giaMua: 80, giaBan: 40, stats: { pAtk: 10, agi: 1 }, moTa: "Thương dài tầm trung, giữ khoảng cách và đâm thẳng." },
   { id: "WEAPON_NO_CO_QUAN", maDo: "WEAPON_NO_CO_QUAN", name: "Nỏ Cơ Quan", tenDo: "Nỏ Cơ Quan", icon: "🏹", img: "./assets/items/equipment/weapon_no_co_quan.svg", type: "EQUIPMENT", loai: "EQUIPMENT", slot: "weapon", weaponKind: "crossbow", requiredRealmStt: 1, giaMua: 125, giaBan: 62, stats: { pAtk: 16 }, moTa: "Nỏ cơ quan bắn chậm, bolt xuyên mục tiêu từ xa." },
   { id: "WEAPON_DAO_LIEU_DIEP", maDo: "WEAPON_DAO_LIEU_DIEP", name: "Đao Liễu Diệp", tenDo: "Đao Liễu Diệp", icon: "🗡️", img: "./assets/items/equipment/weapon_dao_lieu_diep.svg", type: "EQUIPMENT", loai: "EQUIPMENT", slot: "weapon", weaponKind: "blade", requiredRealmStt: 1, giaMua: 75, giaBan: 37, stats: { pAtk: 9, agi: 2 }, moTa: "Đao mỏng nhẹ, chém nhanh theo vòng cung." },
+  { id: "WEAPON_GAY_GO", maDo: "WEAPON_GAY_GO", tenDo: "Gậy Gỗ Tân Thủ", name: "Gậy Gỗ Tân Thủ", icon: "🪄", img: "./assets/items/equipment/weapon_gay_go.svg", loai: "EQUIPMENT", type: "EQUIPMENT", slot: "weapon", weaponKind: "staff", requiredRealmStt: 1, giaMua: 30, giaBan: 15, stats: { mAtk: 5 }, moTa: "Gậy gỗ dẫn linh sơ cấp cho pháp tu mới nhập môn." },
   { id: "WEAPON_KIEM_GO", maDo: "WEAPON_KIEM_GO", tenDo: "Kiếm Gỗ Tân Thủ", name: "Kiếm Gỗ Tân Thủ", icon: "🗡️", img: "./assets/items/equipment/weapon_kiem_go.png", loai: "EQUIPMENT", type: "EQUIPMENT", slot: "weapon", requiredRealmStt: 1, giaMua: 30, giaBan: 15, stats: { pAtk: 5 }, moTa: "Kiếm gỗ đào sơ cấp cho tu sĩ mới nhập môn." },
   { id: "WEAPON_DAO_SAT", maDo: "WEAPON_DAO_SAT", tenDo: "Thiết Đao Thợ Rèn", name: "Thiết Đao Thợ Rèn", icon: "⚔️", img: "./assets/items/equipment/weapon_dao_sat.png", loai: "EQUIPMENT", type: "EQUIPMENT", slot: "weapon", requiredRealmStt: 1, giaMua: 90, giaBan: 45, stats: { pAtk: 12 }, moTa: "Đao được rèn từ quặng sắt thô, sắc bén cứng cáp." },
   { id: "WEAPON_TRUC_KIEM", maDo: "WEAPON_TRUC_KIEM", tenDo: "Thanh Trúc Linh Kiếm", name: "Thanh Trúc Linh Kiếm", icon: "🌿", img: "./assets/items/equipment/weapon_truc_kiem.png", loai: "EQUIPMENT", type: "EQUIPMENT", slot: "weapon", requiredRealmStt: 2, giaMua: 260, giaBan: 130, stats: { pAtk: 20, mAtk: 14 }, moTa: "Kiếm trúc khắc phù chú linh lực, uy lực bất phàm." },
@@ -454,7 +455,7 @@ const skills = [
 // Tier 1/1 là nhập môn, 2/2 là bản sắc, tier 3 là tuyệt kỹ. Server là nguồn sự thật.
 const skillBlueprints = {
   KIM: [["KIM_KICH", "Kim Kích", "⚔️", 1.1], ["THIET_HO", "Thiết Hộ", "🛡️", 0, "shield", 15], ["PHA_GIAP", "Phá Giáp", "🗡️", 1.25, "armor_break", 15], ["KIM_LUAN", "Kim Luân", "⚙️", 0, "buff_atk", 25, 6], ["VAN_KIM_TRAM", "Vạn Kim Trảm", "☄️", 2.05, "stun", 1.2], ["KIM_SAT_THANH", "Kim Sát Thành", "🔶", 1.45, "armor_break", 20]],
-  MOC: [["MOC_DUONG", "Mộc Dưỡng", "🌿", 0, "heal", 30], ["RE_MOC", "Rễ Mộc", "🌱", 1.0, "root", 1.2], ["SINH_TRUONG", "Sinh Trưởng", "🍃", 0, "buff_hp_regen", 8, 8], ["MOC_LAO", "Mộc Lao", "🌳", 1.15, "root", 1.8], ["VAN_MOC_THANH", "Vạn Mộc Thành", "🌲", 1.75, "root", 1.5], ["MOC_HON_DON", "Mộc Hồn Độn", "🪵", 1.35, "root", 2.0]],
+  MOC: [["MOC_DUONG", "Mộc Dưỡng", "🌿", 0, "heal", 30], ["RE_MOC", "Rễ Mộc", "🌱", 1.0, "root", 1.2], ["SINH_TRUONG", "Sinh Trưởng", "🍃", 0, "buff_hp_regen", 3, 8], ["MOC_LAO", "Mộc Lao", "🌳", 1.15, "root", 1.8], ["VAN_MOC_THANH", "Vạn Mộc Thành", "🌲", 1.75, "root", 1.5], ["MOC_HON_DON", "Mộc Hồn Độn", "🪵", 1.35, "root", 2.0]],
   THUY: [["BANG_TIEN", "Băng Tiễn", "❄️", 1.0, "slow", 15], ["THUY_KHIEN", "Thủy Khiên", "💧", 0, "buff_vitals", 20, 8], ["HAN_TRI", "Hàn Trì", "🧊", 1.1, "slow", 25], ["THUY_LUU", "Thủy Lưu", "🌊", 1.0, "root", 1.1], ["CUU_THIEN_BANG", "Cửu Thiên Băng", "🌨️", 1.8, "slow", 35], ["THUYET_HAI", "Tuyết Hải", "🌊", 1.4, "slow", 40]],
   HOA: [["HOA_CAU", "Hỏa Cầu", "🔥", 1.3], ["HOA_YEM", "Hỏa Yểm", "🕯️", 0.9, "burn", 18], ["LIEN_HOA", "Liên Hoa Hỏa", "🌺", 1.2, "burn", 25], ["PHAN_THIEN", "Phần Thiên", "☀️", 0, "buff_crit", 20, 6], ["THIEN_HOA_LIEN", "Thiên Hỏa Liên", "🌋", 1.9, "burn", 45], ["HOA_VUC", "Hỏa Vực", "🔥", 1.5, "burn", 55]],
   THO: [["THO_KICH", "Thổ Kích", "🪨", 1.0], ["THO_GIAP", "Thổ Giáp", "🛡️", 0, "buff_def", 25, 8], ["SON_CHAN", "Sơn Chấn", "⛰️", 1.2, "stun", 0.8], ["DIA_MACH", "Địa Mạch", "🌍", 0, "buff_vitals", 18, 8], ["SON_HA_DAI_THAN", "Sơn Hà Đại Thân", "🏔️", 1.7, "stun", 1.1], ["THACH_LUYEN", "Thạch Luyện", "🪨", 1.35, "stun", 1.0]],
@@ -464,6 +465,21 @@ const skillBlueprints = {
   LOI: [["LOI_KICH", "Lôi Kích", "⚡", 1.15], ["LOI_HO", "Lôi Hộ", "🔰", 0, "shield", 10], ["DIEN_LIEN", "Điện Liên", "🔗", 1.1, "stun", 0.6], ["THIEN_LOI", "Thiên Lôi", "🌩️", 1.15, "stun", 0.8], ["VAN_LOI_THIEN_PHAT", "Vạn Lôi Thiên Phạt", "🌩️", 1.9, "stun", 1.1], ["LOI_VUC", "Lôi Vực", "⚡", 1.45, "slow", 30]],
 };
 
+// Ngân sách theo slot: [hồi chiêu (s), MP cố định, % maxMP]. MP% giữ chi phí có ý nghĩa ở cảnh giới cao
+// (hồi MP tự nhiên 2% maxMP/s). Slot 4 = tuyệt kỹ sát thương, slot 5 = tuyệt kỹ khống chế (rẻ/nhanh hơn, yếu hơn).
+const SKILL_SLOT_BUDGET = [[2.5, 5, 0.02], [8, 8, 0.04], [7, 10, 0.05], [12, 14, 0.07], [28, 24, 0.14], [18, 18, 0.1]];
+const HEAL_PCT = 0.12;
+// Skill có bản sắc diện rộng dù ở ô thấp (đơn vị ×6 ô): Hỏa Yểm thiêu cháy một vùng nhỏ quanh mục tiêu.
+const SKILL_AREA_OVERRIDE = { HOA_YEM: 2 };
+// Skill hỗ trợ: heal/khiên/thanh tẩy có hồi chiêu sàn; buff giữ uptime tối đa ~40%.
+function supportCooldown(effect, buffSeconds, slotCd) {
+  if (effect === "heal") return Math.max(slotCd, 10);
+  if (effect === "shield") return Math.max(slotCd, 14);
+  if (effect === "cleanse") return Math.max(slotCd, 12);
+  if (effect.startsWith("buff_")) return Math.max(slotCd, Math.ceil(buffSeconds / 0.4));
+  return slotCd;
+}
+
 const balancedSkills = Object.entries(skillBlueprints).flatMap(([linhCan, entries], rootIndex) =>
   entries.map(([code, name, icon, damage, effect = "", effectVal = 0, duration], index) => ({
     id: 100 + rootIndex * 10 + index,
@@ -472,15 +488,18 @@ const balancedSkills = Object.entries(skillBlueprints).flatMap(([linhCan, entrie
     icon,
     linhCan,
     tier: index < 2 ? 1 : index < 4 ? 2 : 3,
-    mpTieuHao: [5, 8, 12, 17, 28, 34][index],
-    hoiChieu: [2, 8, 6, 12, 26, 30][index],
+    mpTieuHao: effect === "heal" ? Math.max(10, SKILL_SLOT_BUDGET[index][1]) : SKILL_SLOT_BUDGET[index][1],
+    mpPct: effect === "heal" ? Math.max(0.06, SKILL_SLOT_BUDGET[index][2]) : SKILL_SLOT_BUDGET[index][2],
+    hoiChieu: damage > 0 ? SKILL_SLOT_BUDGET[index][0]
+      : supportCooldown(effect, duration ?? (effect === "stun" || effect === "root" ? effectVal : 4), SKILL_SLOT_BUDGET[index][0]),
+    ...(effect === "heal" ? { effectValPct: HEAL_PCT } : {}),
     range: [5, 3, 5, 4, 6, 5][index],
     type: ["KIM", "THO", "PHONG", "LOI"].includes(linhCan) ? "PHYS" : "MAGIC",
     category: "ACTIVE",
     targetType: damage > 0 ? "ENEMY" : "SELF",
     scalingStat: ["KIM", "THO", "PHONG", "LOI"].includes(linhCan) ? "str" : "ene",
     satThuong: damage,
-    dienRong: index >= 3 && damage > 0 ? (index === 4 ? 2.5 : 1.8) : 0,
+    dienRong: SKILL_AREA_OVERRIDE[code] ?? (index >= 3 && damage > 0 ? (index === 4 ? 3.5 : 2.5) : 0), // ×6 ô: 15 ô (bãi quái thường), tuyệt kỹ 21 ô
     effect,
     effectVal,
     thoiGianBuff: duration ?? (effect === "stun" || effect === "root" ? effectVal : 4),
@@ -495,7 +514,9 @@ const commonSkills = [
   ["THANH_TAM", "Thanh Tâm", "💠", 0, "cleanse", 1],
 ].map(([code, name, icon, damage, effect, effectVal, duration = 4], index) => ({
   id: 300 + index, code, name, icon, linhCan: "COMMON", category: "ACTIVE", tier: 1,
-  mpTieuHao: [4, 5, 7, 8, 10, 12, 12, 12, 10, 12, 10, 10][index], hoiChieu: [3, 2, 8, 10, 12, 15, 18, 18, 16, 20, 18, 18][index],
+  // Thiền Cảnh: 0 MP, hồi 18 + 15% maxMP mỗi 20s (trước đây 4 MP đổi 18 MP mỗi 3s = MP vô hạn đầu game).
+  mpTieuHao: [0, 6, 7][index], mpPct: [0, 0.02, 0.03][index], hoiChieu: [20, 3, 12][index],
+  ...(effect === "restore_mp" ? { effectValPct: 0.15 } : {}),
   range: 4, type: "COMMON", satThuong: damage, effect, effectVal, thoiGianBuff: duration,
   moTa: "Thần thông cơ bản, mọi tu sĩ đều có thể học.",
 }));
@@ -542,7 +563,7 @@ const rangedSkills = [
   {
     id: 305, code: "BUA_SON_TACH", name: "Búa Sơn Tách", icon: "🔨",
     img: "./assets/skills/bua-son-tach.svg", vfxForm: "mountain-slam", weaponKinds: ["hammer"],
-    type: "PHYS", scalingStat: "str", satThuong: 1.6, range: 4, dienRong: 1.8,
+    type: "PHYS", scalingStat: "str", satThuong: 1.6, range: 4, dienRong: 2.5,
     effect: "stun", effectVal: 1, thoiGianBuff: 1, mpTieuHao: 14, hoiChieu: 12,
     moTa: "Nện búa xuống đất, gây sát thương và choáng các địch thủ lân cận.",
   },
@@ -556,7 +577,7 @@ const rangedSkills = [
   {
     id: 307, code: "DAO_LIET_NGUYET", name: "Đao Liệt Nguyệt", icon: "🌙",
     img: "./assets/skills/dao-liet-nguyet.svg", vfxForm: "crescent", weaponKinds: ["blade"],
-    type: "PHYS", scalingStat: "agi", satThuong: 1.35, range: 5, dienRong: 2,
+    type: "PHYS", scalingStat: "agi", satThuong: 1.35, range: 5, dienRong: 2.5,
     mpTieuHao: 11, hoiChieu: 8,
     moTa: "Vung đao thành vòng cung, chém trúng các mục tiêu gần nhau.",
   },
@@ -570,7 +591,7 @@ const rangedSkills = [
   {
     id: 309, code: "CUNG_LIEN_CHAU", name: "Cung Liên Châu", icon: "🏹",
     img: "./assets/skills/cung-lien-chau.svg", vfxForm: "arrow-volley", weaponKinds: ["bow"],
-    type: "PHYS", scalingStat: "agi", satThuong: 1.2, range: 12, dienRong: 1.5,
+    type: "PHYS", scalingStat: "agi", satThuong: 1.2, range: 12, dienRong: 2.2,
     requiresLineOfSight: true, mpTieuHao: 12, hoiChieu: 9,
     moTa: "Bắn một chùm tên vào mục tiêu và các địch thủ sát bên.",
   },
@@ -584,6 +605,8 @@ const rangedSkills = [
   },
 ].map((skill) => ({
   ...skill, linhCan: "COMMON", category: "ACTIVE", tier: 1, targetType: "ENEMY", requiresLineOfSight: true,
+  // Skill vũ khí: MP% tỷ lệ với hồi chiêu (~0.6% maxMP mỗi giây hồi chiêu).
+  mpPct: skill.mpPct ?? Math.round(skill.hoiChieu * 0.006 * 1000) / 1000,
 }));
 
 const skillCatalog = [...commonSkills, ...rangedSkills, ...balancedSkills, ...passiveSkills];

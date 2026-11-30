@@ -25,6 +25,17 @@ const BALANCE = {
   // Hồi MP tự nhiên khi còn sống: % maxMP mỗi giây. Gom đủ mpFlushPct maxMP (hoặc tới khi đầy)
   // mới ghi DB một lần để không phát sinh mutation mỗi giây.
   regen: { mpPctPerSec: 0.02, mpFlushPct: 0.05 },
+  // Rơi đồ kiểu MU/KPAH: mỗi lần hạ quái tung 1 lần "có rơi không", rồi bốc tối đa N món theo trọng số
+  // chance trong bảng rớt (không lặp). Trước đây mỗi dòng tung độc lập → ~2 món/con quái thường.
+  loot: {
+    dropChance: { NORMAL: 0.45, ELITE: 0.75, BOSS: 1, WORLD: 1 },
+    maxDrops: { NORMAL: 1, ELITE: 2, BOSS: 4, WORLD: 6 },
+    // Tung riêng cho MỌI quái, không phụ thuộc dropChance/maxDrops/bảng rớt: mỗi dòng là tỷ lệ thật mỗi lần hạ quái.
+    bonusDrops: [
+      { itemId: 'HUYET_NGOC_NHO', chance: 0.05 },
+      { itemId: 'POTION_TU_KHI', chance: 0.05 },
+    ],
+  },
   death: { xuPerRealmStt: 20, maxXuLoss: 500 },
   alchemy: {
     maxCraftSuccessRate: 0.7,
@@ -316,7 +327,33 @@ function calcEquipmentSellPrice(baseSellPrice = 0, enhanceLevel = 0, rarity = 'N
   return Math.floor(safeBase * rarityInfo.sellMult * (1 + lvl * 0.15));
 }
 
-function deriveStats(stats = {}, equipment = {}) {
+// Ba nghề: `attack` là chỉ số công dùng khi gây sát thương (kể cả kỹ năng phép/vật lý), `weights` quy đổi
+// thuộc tính gốc ra công, `scaling` là phần cộng thêm mỗi đòn. Nhân vật chưa có nghề giữ công thức cũ.
+// Phải khớp PROFESSIONS ở FE (public/js/balance.js).
+const PROFESSIONS = Object.freeze({
+  MELEE: { name: 'Cận chiến', attack: 'pAtk', weights: { str: 4 }, scaling: { str: 1 }, starterWeapon: 'WEAPON_KIEM_GO' },
+  ARCHER: { name: 'Cung thủ', attack: 'pAtk', weights: { agi: 3.2, str: 1 }, scaling: { agi: 0.75, str: 0.25 }, starterWeapon: 'WEAPON_CUNG_GO' },
+  MAGE: { name: 'Pháp sư', attack: 'mAtk', weights: { ene: 4 }, scaling: { ene: 1 }, starterWeapon: 'WEAPON_GAY_GO' },
+});
+
+function professionOf(code) {
+  return Object.hasOwn(PROFESSIONS, String(code)) ? PROFESSIONS[code] : null;
+}
+
+// Nghề mặc định theo chỉ số cao nhất (hòa thì ưu tiên Cận chiến → Cung thủ). Khớp migration backfill.
+function defaultProfessionFor(stats = {}) {
+  const str = Number(stats.str) || 0;
+  const agi = Number(stats.agi) || 0;
+  const ene = Number(stats.ene) || 0;
+  if (str >= agi && str >= ene) return 'MELEE';
+  return agi >= ene ? 'ARCHER' : 'MAGE';
+}
+
+function weightedStat(stats = {}, weights = {}) {
+  return Object.entries(weights).reduce((sum, [key, weight]) => sum + (Number(stats[key]) || 0) * weight, 0);
+}
+
+function deriveStats(stats = {}, equipment = {}, professionCode = null) {
   const e = Object.values(equipment || {}).reduce((out, item) => {
     const scaled = scaledEquipmentStats(item);
     out.pAtk += scaled.pAtk;
@@ -342,7 +379,7 @@ function deriveStats(stats = {}, equipment = {}) {
   const mods = resolveEquipmentModifiers(equipment);
   const rawMaxHp = BALANCE.base.hp + s.vit * 12 + e.maxHp;
   const maxHp = Math.round(rawMaxHp * (1 + mods.exl.maxHpPct));
-  return {
+  const derived = {
     pAtk: BALANCE.base.pAtk + s.str * 4 + s.agi * 0.5 + e.pAtk,
     mAtk: BALANCE.base.mAtk + s.ene * 4 + s.agi * 0.5 + e.mAtk,
     pDef: BALANCE.base.pDef + s.vit * 2 + s.agi * 0.25 + e.pDef,
@@ -355,6 +392,12 @@ function deriveStats(stats = {}, equipment = {}) {
     exl: mods.exl,
     glowTier: mods.glowTier,
   };
+  const profession = professionOf(professionCode);
+  if (profession) {
+    const key = profession.attack;
+    derived[key] = BALANCE.base[key] + weightedStat(s, profession.weights) + e[key];
+  }
+  return derived;
 }
 
 function resolvePassiveModifiers(skills = [], learnedSkills = [], linhCan = null) {
@@ -388,6 +431,20 @@ function effectiveMaxVitals(player = {}, derivedStats = null, passive = null) {
     maxHp: Math.max(1, Math.round(baseMaxHp * (1 + maxHpPct))),
     maxMp: Math.max(0, Math.round(baseMaxMp * (1 + maxMpPct))),
   };
+}
+
+// MP tiêu hao skill = phần cố định + % maxMP: giữ MP có ý nghĩa ở mọi cảnh giới (maxMP tăng theo Ene).
+function skillMpCost(skill = {}, maxMp = 0) {
+  const flat = Math.max(0, Number(skill.mpTieuHao) || 0);
+  const pct = Math.min(0.5, Math.max(0, Number(skill.mpPct) || 0));
+  return Math.floor(flat + pct * Math.max(0, Number(maxMp) || 0));
+}
+
+// Lượng hồi của heal/restore_mp = effectVal cố định + effectValPct × chỉ số tối đa.
+function skillEffectAmount(skill = {}, max = 0) {
+  const flat = Math.max(0, Number(skill.effectVal) || 0);
+  const pct = Math.min(1, Math.max(0, Number(skill.effectValPct) || 0));
+  return Math.floor(flat + pct * Math.max(0, Number(max) || 0));
 }
 
 function mitigateDamage(raw, defense) {
@@ -454,7 +511,7 @@ function describeEquipment(item) {
 }
 
 function combatPower(player = {}) {
-  const derived = deriveStats(player.stats, player.equipment);
+  const derived = deriveStats(player.stats, player.equipment, player.profession);
   const realm = Number(player.canhGioi?.stt || player.realm || 1);
   const stage = Number(player.tangTuVi || player.stage || 1);
   const cap = Math.max(1, Number(player.tuViLenCap || 1));
@@ -589,11 +646,17 @@ module.exports = {
   affinityCritBonus,
   affinityProfile,
   elementalStrength,
+  PROFESSIONS,
+  professionOf,
+  defaultProfessionFor,
+  weightedStat,
   deriveStats,
   resolvePassiveModifiers,
   effectiveMaxVitals,
   describeEquipment,
   mitigateDamage,
+  skillMpCost,
+  skillEffectAmount,
   combatTier,
   monsterPressure,
   combatPower,
