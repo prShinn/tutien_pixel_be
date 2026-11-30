@@ -102,7 +102,8 @@ function createPlayerService({ store, catalog, world }) {
     const profession = typeof input?.profession === 'string' ? input.profession.trim().toUpperCase() : '';
     if (!Object.hasOwn(PROFESSIONS, profession)) throw new DomainError('INVALID_PROFESSION', 'Nghề nghiệp không hợp lệ');
     const current = await snapshot(userId);
-    if (current.profession) throw new DomainError('PROFESSION_ALREADY_SET', 'Nhân vật đã chọn nghề', 409);
+    // Không chặn sớm khi đã có nghề: retry cùng requestId phải nhận lại kết quả cũ (store dedup trước,
+    // rồi mới kiểm PROFESSION_ALREADY_SET dưới khóa FOR UPDATE).
     const weapon = current.equipment?.weapon;
     const weaponKind = weapon?.weaponKind || weapon?.basicAttack?.style;
     const unequipWeaponCode = weapon && !PROFESSIONS[profession].weaponKinds.includes(weaponKind) ? weapon.itemCode : null;

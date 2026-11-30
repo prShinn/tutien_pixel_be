@@ -42,7 +42,7 @@ const KITS = {
       ['PS_LINH_BAO', 'Linh Bạo', '💥', 1, 1.1, 8, 2, 8, 5, { vfxForm: 'starburst', moTa: 'Nổ linh khí quanh mục tiêu.' }],
       ['PS_KET_GIOI', 'Kết Giới', '🔰', 2, 0, 1, 0, 12, 16, { effect: 'shield', effectVal: 20, thoiGianBuff: 8, moTa: 'Dựng kết giới hấp thụ 20% sinh lực tối đa trong 8 giây.' }],
       ['PS_TU_KHI', 'Tụ Khí Hồi Nguyên', '🌀', 3, 0, 1, 0, 0, 20, { effect: 'restore_mp', effectVal: 30, moTa: 'Hồi 30 linh lực.' }],
-      ['PS_NGUNG_LINH', 'Ngưng Linh Trận', '🌀', 4, 1.25, 8, 3, 14, 12, { vfxForm: 'starburst', vfxByRoot: true, effect: 'slow', effectVal: 0.2, thoiGianBuff: 2, moTa: 'Trận pháp làm chậm vùng mục tiêu, đổi dạng theo linh căn.' }],
+      ['PS_NGUNG_LINH', 'Ngưng Linh Trận', '🌀', 4, 1.25, 8, 3, 14, 12, { vfxForm: 'starburst', vfxByRoot: true, effect: 'slow', effectVal: 20, thoiGianBuff: 2, moTa: 'Trận pháp làm chậm vùng mục tiêu, đổi dạng theo linh căn.' }],
       ['PS_THIEN_DIA', 'Thiên Địa Pháp Tướng', '🌌', 5, 1.9, 9, 3, 20, 18, { vfxForm: 'starburst', vfxByRoot: true, moTa: 'Tuyệt kỹ: pháp tướng hệ linh căn giáng xuống vùng rộng.' }],
     ],
   },

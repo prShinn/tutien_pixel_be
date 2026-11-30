@@ -105,11 +105,16 @@ test('legacy characters choose a profession once; a weapon of another profession
     learnedSkills: [], equippedSkills: [], equipment: { weapon: 'WEAPON_KIEM_GO' }, stats: { str: 5, agi: 5, vit: 5, ene: 5 }, ...overrides,
   });
   let current = snapshotFor({});
+  const replays = new Map();
   const store = {
     playerSnapshot: async () => current,
     async chooseProfession(userId, requestId, profession, payload) {
+      if (replays.has(requestId)) return replays.get(requestId);
+      if (current.profession) throw Object.assign(new Error('Nhân vật đã chọn nghề'), { code: 'PROFESSION_ALREADY_SET' });
       calls.push({ profession, ...payload });
-      return { player: { ...current, profession }, result: { profession, ...payload } };
+      const outcome = { player: { ...current, profession }, result: { profession, ...payload } };
+      replays.set(requestId, outcome);
+      return outcome;
     },
   };
   const world = { getDefault: () => ({ code: 'start', spawnX: 1, spawnY: 1, jsonMap: [[0, 0], [0, 0]] }), getByCode: () => ({ code: 'start' }) };
@@ -124,8 +129,10 @@ test('legacy characters choose a profession once; a weapon of another profession
   await players.chooseProfession('u1', { requestId: 'choose-prof-02', profession: 'MELEE' });
   assert.equal(calls[1].unequipWeaponCode, null, 'a sword stays equipped for a warrior');
 
-  current = snapshotFor({ profession: 'MAGE' });
-  await assert.rejects(players.chooseProfession('u1', { requestId: 'choose-prof-03', profession: 'MELEE' }), { code: 'PROFESSION_ALREADY_SET' });
+  current = snapshotFor({ profession: 'MELEE' });
+  const replay = await players.chooseProfession('u1', { requestId: 'choose-prof-02', profession: 'MELEE' });
+  assert.equal(replay.player.profession, 'MELEE', 'a retry with the same requestId replays the committed result');
+  await assert.rejects(players.chooseProfession('u1', { requestId: 'choose-prof-03', profession: 'MAGE' }), { code: 'PROFESSION_ALREADY_SET' });
 });
 
 test('hammers and maces are retired: not buyable, never dropped, not equippable', async () => {
@@ -133,4 +140,46 @@ test('hammers and maces are retired: not buyable, never dropped, not equippable'
   assert.deepEqual(retired, ['THO_WEAPON_DIA_CUI_THUONG', 'WEAPON_BUA_DONG', 'WEAPON_CHUY_SAT']);
   const shop = createShopService({ store: { buyItem: async () => { throw new Error('must not reach store'); } }, catalog, players: {} });
   await assert.rejects(shop.buy('u1', 'retired-buy-01', 'WEAPON_BUA_DONG', 1), { code: 'ITEM_NOT_BUYABLE' });
+});
+
+async function imbuedHit(t, { linhCan, skillCode }) {
+  const field = makeMap('field', {
+    monsters: [{ id: 'MOB', code: 'MOB', name: 'Mob', hp: 100000, maxHp: 100000, def: 0, atk: 1, speed: 0.5 }],
+    monsterSpawns: [{ packId: 'PACK', templateId: 'MOB', centerX: 2, centerY: 1, count: 1, radius: 1, aggroRange: 1 }],
+  });
+  field.rules = { monsterPacksOnly: true };
+  const profession = byCode.get(skillCode).profession;
+  const harness = makeHarness({
+    maps: [['field', field]],
+    player: makePlayer({ linhCan, profession, mp: 80, learnedSkills: [skillCode], equippedSkills: [skillCode], canhGioi: { stt: 9 } }),
+    skills: allSkills.filter((skill) => skill.code === skillCode),
+  });
+  t.after(() => harness.gameplay.close());
+  const socket = fakeSocket();
+  await send(harness.gameplay, socket, `hit_join_${skillCode}`, 'world.join');
+  const before = Date.now();
+  await send(harness.gameplay, socket, `hit_cast_${skillCode}`, 'combat.attack', { targetId: 'PACK_0', mapCode: 'field', skillCode });
+  const updates = harness.broadcastEvents.filter((event) => event.name === 'monster_update');
+  return { before, statuses: updates.at(-1).payload.monsters[0].statusEffects };
+}
+
+test('the Thuy imbue slows by a percent value the monster tick understands (25 → 25%)', async (t) => {
+  const { statuses } = await imbuedHit(t, { linhCan: 'THUY', skillCode: 'CB_BACH_BO' });
+  const slow = statuses.find((effect) => effect.type === 'slow');
+  assert.ok(slow && slow.value >= 25, `slow value ${slow?.value}`);
+});
+
+test('a weaker same-type imbue never shortens the skill own status (Kim + Phá Giáp Kích keeps 3s)', async (t) => {
+  const { before, statuses } = await imbuedHit(t, { linhCan: 'KIM', skillCode: 'CB_PHA_GIAP' });
+  const armorBreak = statuses.find((effect) => effect.type === 'armor_break');
+  assert.ok(armorBreak.expiresAt - before >= 2900, `armor_break lasts ${armorBreak.expiresAt - before}ms`);
+});
+
+test('every buyable, non-retired weapon is equippable by at least one profession', () => {
+  const kinds = new Set(Object.values(PROFESSIONS).flatMap((meta) => meta.weaponKinds));
+  const orphans = catalog.listItems()
+    .filter((item) => item.slot === 'weapon' && !item.retired && Number(item.giaMua) > 0)
+    .filter((item) => !kinds.has(item.weaponKind || item.basicAttack?.style))
+    .map((item) => item.id);
+  assert.deepEqual(orphans, []);
 });

@@ -12,7 +12,7 @@ const clone = (value) => structuredClone(value);
 // Existing item overrides predate weapon roles, so classify legacy catalog IDs explicitly.
 const legacyStaves = new Set([
   'MOC_WEAPON_NGOC_TRUC_TRUONG', 'THUY_WEAPON_THUY_LONG_TRUONG', 'HOA_WEAPON_HOA_LINH_TRUONG',
-  'QUANG_WEAPON_QUANG_MINH_TRUONG', 'LOI_WEAPON_THIEN_LOI_TRUONG',
+  'QUANG_WEAPON_QUANG_MINH_TRUONG', 'LOI_WEAPON_THIEN_LOI_TRUONG', 'MOC_WEAPON_CON_MU_LINH',
 ]);
 const legacySwords = new Set([
   'WEAPON_KIEM_GO', 'WEAPON_TRUC_KIEM', 'SWORD_BAO_KHI_1', 'KIM_WEAPON_THIET_KIEM',
@@ -32,8 +32,8 @@ const weaponProfiles = {
   mace: { style: 'mace', range: 26, damageType: 'PHYS', cooldownMs: 880, damageMultiplier: 1.2 },
   hammer: { style: 'hammer', range: 24, damageType: 'PHYS', cooldownMs: 1050, damageMultiplier: 1.4 },
   spear: { style: 'spear', range: 36, damageType: 'PHYS', scalingStat: 'str', cooldownMs: 760, damageMultiplier: 1.05 },
-  wand: { style: 'staff', range: 56, damageType: 'MAGIC', scalingStat: 'ene' },
-  book: { style: 'staff', range: 56, damageType: 'MAGIC', scalingStat: 'ene' },
+  wand: { style: 'staff', range: 56, damageType: 'MAGIC', scalingStat: 'ene', cooldownMs: 850, damageMultiplier: 1 },
+  book: { style: 'staff', range: 56, damageType: 'MAGIC', scalingStat: 'ene', cooldownMs: 850, damageMultiplier: 1 },
   staff: { style: 'staff', range: 56, damageType: 'MAGIC', scalingStat: 'ene', cooldownMs: 850, damageMultiplier: 1 },
   bow: { style: 'bow', range: 72, damageType: 'PHYS', scalingStat: 'agi', cooldownMs: 760, damageMultiplier: 1 },
   crossbow: { style: 'crossbow', range: 70, damageType: 'PHYS', scalingStat: 'str', cooldownMs: 1000, damageMultiplier: 1.3 },

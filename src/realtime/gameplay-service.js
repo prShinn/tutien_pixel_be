@@ -933,6 +933,12 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
       expiresAt: now + duration * 1000,
       nextTickAt: now + 1000,
     };
+    // Cùng loại (vd. Phá Giáp Kích 3s + ấn hệ Kim 2s): giữ giá trị và thời hạn lớn hơn, không để đòn yếu ghi đè.
+    const existing = activeStatus(monster, type, now);
+    if (existing) {
+      effect.value = Math.max(effect.value, Number(existing.value || 0));
+      effect.expiresAt = Math.max(effect.expiresAt, Number(existing.expiresAt || 0));
+    }
     if (type === 'burn') burnSources.set(effect, { userId: socket.auth.sub, socketId: socket.id });
     monster.statusEffects = (monster.statusEffects || []).filter((entry) => entry.type !== type && entry.expiresAt > now);
     monster.statusEffects.push(effect);
