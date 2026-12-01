@@ -291,11 +291,12 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
         throw new DomainError('PVP_FLAG_REQUIRED', 'Bật chế độ Tàn sát để tấn công người đang Tu luyện', 409);
       }
       const basicAttack = skill ? null : session.equipment?.weapon?.basicAttack;
-      const range = skill ? skillRange(session, skill) : (basicAttack?.range ?? BASIC_ATTACK_RANGE);
+      const profDefaultRange = session.profession === 'ARCHER' ? 160 : session.profession === 'MAGE' ? 144 : BASIC_ATTACK_RANGE;
+      const range = skill ? skillRange(session, skill) : (basicAttack?.range ?? profDefaultRange);
       if (Math.hypot(target.x - session.x, target.y - session.y) > range) throw new DomainError('TARGET_OUT_OF_RANGE', 'Mục tiêu nằm ngoài tầm đánh', 409);
       const needsLineOfSight = skill
         ? skill.requiresLineOfSight || RANGED_WEAPON_STYLES.has(session.equipment?.weapon?.basicAttack?.style)
-        : ['staff', 'spear', 'bow', 'crossbow'].includes(basicAttack?.style);
+        : ['staff', 'spear', 'bow', 'crossbow'].includes(basicAttack?.style) || session.profession === 'ARCHER' || session.profession === 'MAGE';
       if (needsLineOfSight && !clearMonsterSegment(session, target, (x, y) => walkable(map, x, y))) {
         throw new DomainError('TARGET_OBSTRUCTED', 'Có vật cản giữa nhân vật và mục tiêu', 409);
       }
@@ -304,9 +305,10 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
       const releaseCooldown = cooldown(session, skill ? `skill:${skill.code}` : 'basic', cooldownMs);
       try {
         if (skill) {
-          const mutation = await store.updateVitals(socket.auth.sub, requestId, 'REALTIME_SKILL_ATTACK', { mpCost: skillMpCost(skill, session.maxMp), maxHp: session.maxHp, maxMp: session.maxMp });
+          const mutation = await store.updateVitals(socket.auth.sub, requestId, 'REALTIME_SKILL_ATTACK', { mpCost: skillMpCost(skill, session.maxMp), hp: attackSelfHeal(session, skill), maxHp: session.maxHp, maxMp: session.maxMp });
           session.mp = Number(mutation.result.mp);
           session.hp = Number(mutation.result.hp);
+          applyAttackSelfEffects(session, skill);
         }
         const { derived } = syncEffectiveVitals(target);
         const magic = String(skill ? skill.type : basicAttack?.damageType).toUpperCase() === 'MAGIC';
@@ -815,7 +817,7 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
           const rooted = activeStatus(monster, 'root', now);
           const slow = activeStatus(monster, 'slow', now);
           const speedMultiplier = slow ? 1 - Math.min(0.75, Math.max(0, slow.value / 100)) : 1;
-          const speed = Math.max(0.2, Number(monster.speed || 1) * 0.5) * speedMultiplier;
+          const speed = Math.max(0.2, ((BASE_MOVEMENT_SPEED * 2) / 3) * 0.06 * Math.max(0.5, Number(monster.speed || 1))) * speedMultiplier;
           let nearestPlayer = null;
           let nearestDistance = Number.POSITIVE_INFINITY;
           for (const player of room.players.values()) {
@@ -960,6 +962,22 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
     const removed = Object.keys(currentDebuffs(session));
     session.debuffs = {};
     return removed;
+  }
+
+  // Chiêu tấn công kèm hiệu ứng lên bản thân: hồi máu ghi DB chung giao dịch trừ MP; tăng cường/giải trừ áp vào phiên.
+  function attackSelfHeal(session, skill) {
+    return String(skill?.effect || '').toLowerCase() === 'heal' ? skillEffectAmount(skill, session.maxHp) : 0;
+  }
+
+  function applyAttackSelfEffects(session, skill) {
+    const effect = String(skill?.effect || '').toLowerCase();
+    const durationSec = Number(skill?.thoiGianBuff || 0);
+    if (effect.startsWith('buff_') && durationSec > 0) {
+      currentBuffs(session);
+      session.buffs = { ...session.buffs, [effect]: { value: Math.max(0, Number(skill.effectVal || 0)), expiresAt: Date.now() + durationSec * 1000, durationSec } };
+    }
+    const cleansed = effect === 'cleanse' ? cleanseSessionDebuffs(session) : null;
+    return { cleansed, changed: Boolean(cleansed) || effect === 'heal' || effect.startsWith('buff_') };
   }
 
   function emitPlayerState(session, { includeSkills = false } = {}) {
@@ -1107,7 +1125,7 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
       throw new DomainError('SKILL_PROFESSION_MISMATCH', 'Kỹ năng không thuộc nghề nhân vật', 403);
     }
     // Ô 1: kỹ năng common hệ thống tự gán theo vũ khí đang cầm, không cần học hay chọn.
-    const autoAssigned = skillCode === autoCommonSkillCode(session.equipment, catalog.listSkills());
+    const autoAssigned = skillCode === autoCommonSkillCode(session.equipment, catalog.listSkills(), session.profession);
     if (!autoAssigned) {
       if (skill.linhCan === 'COMMON') throw new DomainError('SKILL_AUTO_ASSIGNED', 'Kỹ năng common chỉ dùng qua ô tự gán theo vũ khí', 409);
       if (!matchesRoot(skill, session.linhCan)) throw new DomainError('SKILL_ROOT_MISMATCH', 'Kỹ năng không thuộc linh căn nhân vật', 403);
@@ -1304,12 +1322,13 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
       const monster = runtime.getMonster(mapCode, targetId);
       if (!monster || monster.dead) throw new DomainError('TARGET_NOT_FOUND', 'Mục tiêu không tồn tại hoặc đã bị hạ', 404);
       const basicAttack = skill ? null : session.equipment?.weapon?.basicAttack;
-      const range = skill ? skillRange(session, skill) : (basicAttack?.range ?? BASIC_ATTACK_RANGE);
+      const profDefaultRange = session.profession === 'ARCHER' ? 160 : session.profession === 'MAGE' ? 144 : BASIC_ATTACK_RANGE;
+      const range = skill ? skillRange(session, skill) : (basicAttack?.range ?? profDefaultRange);
       if (Math.hypot(monster.x - session.x, monster.y - session.y) > range) throw new DomainError('TARGET_OUT_OF_RANGE', 'Mục tiêu nằm ngoài tầm đánh', 409);
       // Kỹ năng được nới tầm nhờ vũ khí xa cũng phải thông đường bắn như đòn thường, tránh bắn xuyên tường.
       const needsLineOfSight = skill
         ? skill.requiresLineOfSight || RANGED_WEAPON_STYLES.has(session.equipment?.weapon?.basicAttack?.style)
-        : ['staff', 'spear', 'bow', 'crossbow'].includes(basicAttack?.style);
+        : ['staff', 'spear', 'bow', 'crossbow'].includes(basicAttack?.style) || session.profession === 'ARCHER' || session.profession === 'MAGE';
       const map = needsLineOfSight ? world.getByCode(mapCode) : null;
       if (needsLineOfSight && (!map || !clearMonsterSegment(session, monster, (x, y) => walkable(map, x, y)))) {
         throw new DomainError('TARGET_OBSTRUCTED', 'Có vật cản giữa nhân vật và mục tiêu', 409);
@@ -1324,7 +1343,7 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
             socket.auth.sub,
             requestId,
             'REALTIME_SKILL_ATTACK',
-            { mpCost, maxHp: session.maxHp, maxMp: session.maxMp },
+            { mpCost, hp: attackSelfHeal(session, skill), maxHp: session.maxHp, maxMp: session.maxMp },
           );
           session.mp = Number(mutation.result.mp);
           session.hp = Number(mutation.result.hp);
@@ -1358,9 +1377,8 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
         hits.push({ targetId: target.id, ...hit, hp: updated.hp, maxHp: updated.maxHp, dead: updated.dead, miss: false });
         if (updated.dead) killed.push(target);
       }
-      const attackEffect = String(skill?.effect || '').toLowerCase();
-      const cleansed = attackEffect === 'cleanse' ? cleanseSessionDebuffs(session) : null;
-      if (cleansed) emitPlayerState(session);
+      const { cleansed, changed: selfChanged } = applyAttackSelfEffects(session, skill);
+      if (selfChanged) emitPlayerState(session);
       const combatPayload = {
         attackerId: socket.id,
         targetId,
@@ -1473,7 +1491,8 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
     } : {};
     const mutation = await store.pickupGroundItem(socket.auth.sub, requestId, drop.id, drop.itemCode, drop.count, dropMeta);
     const player = players.decorate(mutation.player);
-    if (!runtime.removeDrop(session.mapCode, drop.id)) throw new DomainError('LOOT_ALREADY_CLAIMED', 'Vật phẩm rơi đã được nhặt', 409);
+    // DB đã commit (loot_pickups chặn nhặt trùng): drop có thể vừa hết hạn bị dọn trong lúc chờ, vẫn phải trả túi mới cho client.
+    runtime.removeDrop(session.mapCode, drop.id);
     const item = { ...drop, item: { ...drop.item } };
     io.to(roomName(session.mapCode)).emit('ground_loot_removed', { itemId: drop.id });
     socket.emit('ground_loot_picked', { item, player, loot: { items: [{ ...drop.item, count: drop.count }] } });

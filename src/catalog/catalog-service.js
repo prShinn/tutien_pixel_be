@@ -1,4 +1,5 @@
 const seed = require('../data/mock-data');
+const { createProfessionSkills } = require('../data/profession-skills');
 const { BALANCE, deriveStats, resolvePassiveModifiers, effectiveMaxVitals, describeEquipment, combatPower } = require('../data/balance');
 const { autoCommonSkillCode, rootLoadout } = require('../skills/skill-loadout');
 
@@ -44,7 +45,7 @@ function weaponAttack(item) {
 
 function createCatalogService() {
   let items = clone(seed.items);
-  let skills = clone(seed.skills);
+  let skills = clone([...seed.skills, ...createProfessionSkills()]);
   let monsters = clone(seed.monsterDefs || []);
   let alchemyRecipes = clone(seed.alchemyRecipes || []);
   const lootTables = new Map(Object.entries(clone(seed.lootTables || {})));
@@ -98,7 +99,7 @@ function createCatalogService() {
         },
         learnedSkills: player.learnedSkills || [],
         equippedSkills: rootLoadout(player.equippedSkills, skills, player.linhCan || 'KIM', player.profession),
-        autoSkill: autoCommonSkillCode(player.equipment, skills),
+        autoSkill: autoCommonSkillCode(player.equipment, skills, player.profession),
         playerVersion: player.version,
       };
     },
@@ -207,7 +208,7 @@ function createCatalogService() {
       // Ô 2..5: chỉ kỹ năng chủ động đúng linh căn (dữ liệu cũ còn common/khác hệ bị lọc khi đọc).
       const equippedSkills = rootLoadout(player.equippedSkills, skills, player.linhCan || 'KIM', player.profession);
       // Ô 1: kỹ năng common tự gán theo vũ khí; `skills` trả theo đúng thứ tự ô trên HUD.
-      const autoSkill = autoCommonSkillCode(equipment, skills);
+      const autoSkill = autoCommonSkillCode(equipment, skills, player.profession);
       const equippedSkillDefinitions = [autoSkill, ...equippedSkills]
         .map((code) => skills.find((skill) => skill.code === code))
         .filter(Boolean)

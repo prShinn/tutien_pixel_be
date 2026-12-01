@@ -14,7 +14,7 @@ function createSkillService({ store, catalog, players }) {
     if (skill.linhCan === 'COMMON') throw new DomainError('SKILL_AUTO_ASSIGNED', 'Kỹ năng common được tự gán theo vũ khí, không cần lĩnh hội', 409);
     if (!isUpgradeableSkill(skill)) throw new DomainError('SKILL_NOT_LEARNABLE', 'Kỹ năng này không thể học bằng sách', 409);
     const player = await players.snapshot(userId);
-    if (skill.profession && skill.profession !== player.profession) throw new DomainError('SKILL_PROFESSION_MISMATCH', 'Kỹ năng không thuộc nghề nhân vật', 403);
+    if (player.profession && skill.profession !== player.profession) throw new DomainError('SKILL_PROFESSION_MISMATCH', 'Kỹ năng không thuộc nghề nhân vật', 403);
     if (!matchesRoot(skill, player.linhCan)) throw new DomainError('SKILL_ROOT_MISMATCH', 'Kỹ năng không thuộc linh căn nhân vật', 403);
     const requiredRealmStt = Math.max(1, Number(skill.tier || 1));
     const playerRealmStt = Number(player.canhGioi?.stt || 1);
@@ -79,14 +79,14 @@ function createSkillService({ store, catalog, players }) {
       throw new DomainError('SKILL_AUTO_ASSIGNED', 'Ô 1 (đòn cơ bản) được tự gán; chỉ chọn kỹ năng nghề/linh căn cho ô 2–5', 409);
     }
     const player = await players.snapshot(userId);
-    if (selected.some((skill) => skill.profession && skill.profession !== player.profession)) {
+    if (selected.some((skill) => player.profession && skill.profession !== player.profession)) {
       throw new DomainError('SKILL_PROFESSION_MISMATCH', 'Kỹ năng không thuộc nghề nhân vật', 403);
     }
     if (selected.some((skill) => !matchesRoot(skill, player.linhCan))) {
       throw new DomainError('SKILL_ROOT_MISMATCH', 'Chỉ được trang bị kỹ năng thuộc linh căn nhân vật', 403);
     }
     const mutation = await store.equipSkills(userId, input.requestId, skillCodes);
-    const autoSkill = autoCommonSkillCode(player.equipment, skills);
+    const autoSkill = autoCommonSkillCode(player.equipment, skills, player.profession);
     return {
       equippedSkills: mutation.result.equippedSkills,
       autoSkill,
