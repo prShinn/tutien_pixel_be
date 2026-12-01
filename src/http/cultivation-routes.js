@@ -15,8 +15,8 @@ function createCultivationRouter({ auth, cultivation, rateLimitRedis = null, onP
     try { await onPlayerChanged(userId); } catch { /* socket sync best-effort */ }
   }
   router.post('/player/cultivation/absorb', auth.authenticate, cultivationLimiter, asyncRoute(async (req, res) => {
-    const { requestId, itemCode } = req.body || {};
-    const data = await cultivation.absorb(req.auth.sub, requestId, itemCode);
+    const { requestId, itemCode, quantity } = req.body || {};
+    const data = await cultivation.absorb(req.auth.sub, requestId, itemCode, quantity);
     await notifySync(req.auth.sub);
     return res.json(data);
   }));

@@ -66,7 +66,7 @@ function rootLoadout(equippedCodes, skills, linhCan, profession) {
   for (const code of equippedCodes || []) {
     if (seen.has(code)) continue;
     const skill = skills.find((entry) => entry.code === code);
-    if (!isSelectableRootSkill(skill, linhCan) || (skill.profession || null) !== (profession || null)) continue;
+    if (!isSelectableRootSkill(skill, linhCan) || (skill.profession && skill.profession !== profession)) continue;
     seen.add(code);
     result.push(code);
     if (result.length >= MAX_ROOT_SKILL_SLOTS) break;

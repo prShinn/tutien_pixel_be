@@ -22,6 +22,11 @@ function createGameplayMutationRouter({ auth, equipment, skills, onPlayerChanged
     await notifySync(req.auth.sub);
     return res.json(data);
   }));
+  router.post('/player/skills/upgrade', auth.authenticate, asyncRoute(async (req, res) => {
+    const data = await skills.upgrade(req.auth.sub, req.body);
+    await notifySync(req.auth.sub);
+    return res.json(data);
+  }));
   router.put('/player/skills/equip', auth.authenticate, asyncRoute(async (req, res) => {
     const data = await skills.equip(req.auth.sub, req.body);
     await notifySync(req.auth.sub);

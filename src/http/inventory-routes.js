@@ -11,6 +11,13 @@ function createInventoryRouter({ auth, inventory, onPlayerChanged = null }) {
     }
     return res.json(data);
   }));
+  router.post('/player/inventory/sort', auth.authenticate, asyncRoute(async (req, res) => {
+    const data = await inventory.sort(req.auth.sub);
+    if (onPlayerChanged) {
+      try { await onPlayerChanged(req.auth.sub); } catch { /* socket sync best-effort */ }
+    }
+    return res.json({ ok: true, ...data });
+  }));
   return router;
 }
 

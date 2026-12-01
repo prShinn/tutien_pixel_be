@@ -9,6 +9,7 @@ const commands = new Set([
   'combat.skill',
   'loot.pickup',
   'chat.send',
+  'player.pk_mode',
 ]);
 
 function errorAck(requestId, command, code, message, details) {

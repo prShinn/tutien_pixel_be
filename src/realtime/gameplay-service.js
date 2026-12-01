@@ -1,17 +1,25 @@
 const crypto = require('node:crypto');
 const { DomainError } = require('../domain');
 const { validateRequestId } = require('../inventory/inventory-service');
-const { BALANCE, deriveStats, resolveEquipmentModifiers, resolvePassiveModifiers, effectiveMaxVitals, mitigateDamage, affinityProfile, affinityCritBonus, elementalStrength } = require('../data/balance');
+const { BALANCE, deriveStats, professionOf, weightedStat, resolveEquipmentModifiers, resolvePassiveModifiers, effectiveMaxVitals, mitigateDamage, skillMpCost, skillEffectAmount, affinityProfile, affinityCritBonus, elementalStrength } = require('../data/balance');
 const { createWorldRuntime } = require('./world-runtime');
 const { findMonsterRoute, clearMonsterSegment } = require('./monster-route');
-const { autoCommonSkillCode, matchesRoot, rootPassiveCodes } = require('../skills/skill-loadout');
-const { imbueFor, imbuedVfxForm } = require('../skills/root-imbue');
+const { resolveSkillLevel } = require('../skills/skill-progression');
+const { autoCommonSkillCode, matchesRoot, weaponKindOf } = require('../skills/skill-loadout');
 
 const BASE_MOVEMENT_SPEED = 44;
 const PICKUP_RANGE = 22;
 const PORTAL_RANGE = 14;
 const BASIC_ATTACK_RANGE = 26;
 const SKILL_RANGE_SCALE = 6;
+const RANGED_WEAPON_STYLES = new Set(['staff', 'bow', 'crossbow']);
+
+// Cầm vũ khí tầm xa: kỹ năng tấn công bắn xa ít nhất bằng đòn thường. Phải khớp Combat.skillRange ở FE.
+function skillRange(session, skill) {
+  const base = Math.max(1, Number(skill.range || 5)) * SKILL_RANGE_SCALE;
+  const weapon = session.equipment?.weapon?.basicAttack;
+  return RANGED_WEAPON_STYLES.has(weapon?.style) ? Math.max(base, Number(weapon.range) || 0) : base;
+}
 const DROP_TTL_MS = 120000;
 const POSITION_PERSIST_INTERVAL_MS = 2000;
 const POSITION_PERSIST_RETRY_BASE_MS = 1000;
@@ -203,6 +211,7 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
       id: session.socketId,
       name: session.name,
       username: session.username,
+      gender: session.gender,
       x: session.x,
       y: session.y,
       mapCode: session.mapCode,
@@ -210,7 +219,143 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
       maxHp: session.maxHp,
       glowTier: mods.glowTier || 0,
       enhanceMaxLevel: mods.enhanceMaxLevel || 0,
+      pkMode: pkModeOf(session),
+      profession: session.profession || null,
+      equipment: weaponSummary(session.equipment?.weapon),
     };
+  }
+
+  // Only the fields other clients need to draw the held weapon; full stats stay private.
+  function weaponSummary(weapon) {
+    if (!weapon || typeof weapon !== 'object') return {};
+    return { weapon: { name: weapon.name || weapon.tenDo, weaponKind: weapon.weaponKind, basicAttack: weapon.basicAttack ? { style: weapon.basicAttack.style } : undefined } };
+  }
+
+  // PK flag is persisted in players.pk_mode (loaded into the session by players.snapshot); defaults to Tu luyện.
+  // Leaving Tàn sát is locked for 15 minutes after the last PvP kill or PvP death.
+  const PK_MODES = new Set(['TU_LUYEN', 'TAN_SAT']);
+  const PK_LOCK_MS = 15 * 60 * 1000;
+  function pkModeOf(session) {
+    return PK_MODES.has(session?.pkMode) ? session.pkMode : 'TU_LUYEN';
+  }
+  function pkLockedUntil(session) {
+    const at = session?.pkLastCombatAt ? new Date(session.pkLastCombatAt).getTime() : 0;
+    return at ? at + PK_LOCK_MS : 0;
+  }
+
+  // Towns/cities and maps flagged safe never allow PvP; everything else follows the PK flags.
+  function pvpAllowedOn(map) {
+    if (!map) return false;
+    const type = String(map.type || '').toUpperCase();
+    if (['CITY', 'TOWN', 'VILLAGE'].includes(type)) return false;
+    return map.rules?.safeZone !== true && map.rules?.pvp !== false;
+  }
+
+  function isTrainingDummy(monster) {
+    return monster?.trainingDummy === true || String(monster?.templateId || monster?.code || '').startsWith('TRAINING_');
+  }
+
+  async function setPkMode(socket, payload, requestId) {
+    const session = requireSession(socket);
+    const mode = typeof payload?.mode === 'string' ? payload.mode.toUpperCase() : '';
+    if (!PK_MODES.has(mode)) throw new DomainError('INVALID_PK_MODE', 'Chế độ PK không hợp lệ');
+    if (pkModeOf(session) === mode) return { pkMode: mode, pkLockedUntil: pkLockedUntil(session) };
+    const release = cooldown(session, 'pk_mode', 3000);
+    let result;
+    try {
+      // Store re-checks the 15-minute lock inside the row lock, so the DB stays authoritative.
+      ({ result } = await store.setPkMode(socket.auth.sub, requestId, mode, PK_LOCK_MS));
+    } catch (error) {
+      release();
+      throw error;
+    }
+    session.pkMode = result.pkMode;
+    io.to(roomName(session.mapCode)).emit('player_pk_mode', { id: socket.id, pkMode: session.pkMode });
+    return { pkMode: session.pkMode, pkLockedUntil: pkLockedUntil(session) };
+  }
+
+  async function combatAttackPlayer(socket, session, payload, requestId) {
+    const targetId = typeof payload.targetId === 'string' ? payload.targetId : '';
+    if (!targetId || targetId.length > 100 || targetId === socket.id) throw new DomainError('INVALID_TARGET', 'Mục tiêu không hợp lệ');
+    const skill = payload.skillCode ? requirePlayerSkill(session, String(payload.skillCode)) : null;
+    if (skill && Number(skill.satThuong || 0) <= 0) throw new DomainError('SKILL_REQUIRES_NO_TARGET', 'Kỹ năng này không dùng để tấn công mục tiêu', 409);
+    const mapCode = session.mapCode;
+    const map = world.getByCode(mapCode);
+    if (!pvpAllowedOn(map)) throw new DomainError('PVP_DISABLED', 'Khu vực an toàn, không thể tấn công người chơi', 409);
+    return withMonsterLock(`combat:${mapCode}`, async () => {
+      if (requireSession(socket) !== session) throw new DomainError('PLAYER_STATE_CHANGED', 'Phiên chơi đã đổi bản đồ', 409);
+      const target = runtime.getPlayer(mapCode, targetId);
+      if (!target || !(Number(target.hp) > 0)) throw new DomainError('TARGET_NOT_FOUND', 'Mục tiêu không tồn tại hoặc đã bị hạ', 404);
+      // Tàn sát can hit everyone; anyone can hit a player who is in Tàn sát.
+      if (pkModeOf(session) !== 'TAN_SAT' && pkModeOf(target) !== 'TAN_SAT') {
+        throw new DomainError('PVP_FLAG_REQUIRED', 'Bật chế độ Tàn sát để tấn công người đang Tu luyện', 409);
+      }
+      const basicAttack = skill ? null : session.equipment?.weapon?.basicAttack;
+      const range = skill ? skillRange(session, skill) : (basicAttack?.range ?? BASIC_ATTACK_RANGE);
+      if (Math.hypot(target.x - session.x, target.y - session.y) > range) throw new DomainError('TARGET_OUT_OF_RANGE', 'Mục tiêu nằm ngoài tầm đánh', 409);
+      const needsLineOfSight = skill
+        ? skill.requiresLineOfSight || RANGED_WEAPON_STYLES.has(session.equipment?.weapon?.basicAttack?.style)
+        : ['staff', 'spear', 'bow', 'crossbow'].includes(basicAttack?.style);
+      if (needsLineOfSight && !clearMonsterSegment(session, target, (x, y) => walkable(map, x, y))) {
+        throw new DomainError('TARGET_OBSTRUCTED', 'Có vật cản giữa nhân vật và mục tiêu', 409);
+      }
+      const passive = combatModifiers(session);
+      const cooldownMs = skill ? skillCooldownMs(session, skill, passive) : Number(basicAttack?.cooldownMs || 700);
+      const releaseCooldown = cooldown(session, skill ? `skill:${skill.code}` : 'basic', cooldownMs);
+      try {
+        if (skill) {
+          const mutation = await store.updateVitals(socket.auth.sub, requestId, 'REALTIME_SKILL_ATTACK', { mpCost: skillMpCost(skill, session.maxMp), maxHp: session.maxHp, maxMp: session.maxMp });
+          session.mp = Number(mutation.result.mp);
+          session.hp = Number(mutation.result.hp);
+        }
+        const { derived } = syncEffectiveVitals(target);
+        const magic = String(skill ? skill.type : basicAttack?.damageType).toUpperCase() === 'MAGIC';
+        // damageFor doubles `def`, so pass half of the target's real defense.
+        const defender = { ...target, def: Number((magic ? derived.mDef : derived.pDef) || 0) / 2, statusEffects: [] };
+        const miss = Math.random() < Math.max(0, Math.min(0.35, Number(derived.evasion || 0)));
+        const hit = miss ? { damage: 0, critical: false } : damageFor(session, defender, skill, passive, false, basicAttack);
+        const damage = Math.min(Math.max(0, Number(target.hp || 0)), hit.damage);
+        if (damage > 0) {
+          const mutation = await store.updateVitals(target.userId, `pvp_${crypto.randomUUID()}`, 'PVP_ATTACK', { hp: -damage, maxHp: target.maxHp, maxMp: target.maxMp });
+          target.hp = Number(mutation.result.hp);
+        }
+        const dead = !(Number(target.hp) > 0);
+        if (dead) {
+          target.hp = 0; target.buffs = {}; target.debuffs = {};
+          // A PvP kill restarts the 15-minute Tàn sát lock for both killer and victim.
+          try {
+            const at = await store.markPkCombat([session.userId, target.userId]);
+            session.pkLastCombatAt = at;
+            target.pkLastCombatAt = at;
+            for (const actor of [session, target]) io.to(actor.socketId).emit('player_pk_lock', { pkLockedUntil: pkLockedUntil(actor) });
+          } catch (error) {
+            process.stderr.write(`${JSON.stringify({ level: 'error', event: 'pk_combat_mark_failed', code: error.code || 'UNKNOWN' })}\n`);
+          }
+        }
+        const combatPayload = {
+          attackerId: socket.id,
+          targetId,
+          targetType: 'player',
+          skillCode: skill?.code,
+          skillName: skill?.name,
+          attackStyle: skill ? undefined : (basicAttack?.style || 'melee'),
+          mp: session.mp,
+          cooldownMs,
+          gcdMs: 350,
+          hits: [],
+        };
+        io.to(roomName(mapCode)).emit('combat_result', combatPayload);
+        io.to(roomName(mapCode)).emit('player_combat_result', {
+          targetId, attackerId: socket.id, attackerType: 'player', damage, absorbed: 0, miss, critical: Boolean(hit.critical), dead, hp: target.hp, maxHp: target.maxHp, debuffs: currentDebuffs(target),
+        });
+        emitPlayerState(target);
+        if (skill) emitPlayerState(session);
+        return { ...combatPayload, pvpHit: { damage, miss, dead, hp: target.hp, maxHp: target.maxHp } };
+      } catch (error) {
+        releaseCooldown();
+        throw error;
+      }
+    });
   }
 
   function walkable(map, x, y) {
@@ -289,6 +434,8 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
         y: session.y,
         mapCode: session.mapCode,
         mapId: session.mapCode,
+        pkMode: pkModeOf(session),
+        pkLockedUntil: pkLockedUntil(session),
       },
       players: others,
       monsters: runtime.listMonsters(session.mapCode),
@@ -403,7 +550,6 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
       name: fresh.name,
       gender: fresh.gender,
       linhCan: fresh.linhCan,
-      profession: fresh.profession,
       realmCode: fresh.realmCode,
       realmStage: fresh.realmStage,
       tangTuVi: fresh.realmStage,
@@ -413,7 +559,9 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
       stats: fresh.stats,
       derivedStats: fresh.derivedStats,
       equipment: fresh.equipment,
+      profession: fresh.profession,
       learnedSkills: fresh.learnedSkills,
+      skillLevels: fresh.skillLevels,
       equippedSkills: fresh.equippedSkills,
       autoSkill: fresh.autoSkill,
       skills: fresh.skills,
@@ -661,7 +809,7 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
               if (updated.dead && source) await rewardKill(room.mapCode, monster, source.userId, source.socketId);
             });
           }
-          if (monster.dead || activeStatus(monster, 'stun', now) || activeStatus(monster, 'freeze', now)) continue;
+          if (monster.dead || isTrainingDummy(monster) || activeStatus(monster, 'stun', now) || activeStatus(monster, 'freeze', now)) continue;
           const aggroRange = Number(monster.aggroRange || 40);
           const leash = Number(monster.leashDistance || 72);
           const rooted = activeStatus(monster, 'root', now);
@@ -826,6 +974,7 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
       ...(session.stats !== undefined ? { stats: session.stats } : {}),
       ...(session.derivedStats !== undefined ? { derivedStats: session.derivedStats } : {}),
       ...(includeSkills && Array.isArray(session.learnedSkills) ? { learnedSkills: session.learnedSkills } : {}),
+      ...(includeSkills && session.skillLevels ? { skillLevels: session.skillLevels } : {}),
       ...(includeSkills && Array.isArray(session.equippedSkills) ? { equippedSkills: session.equippedSkills } : {}),
       ...(includeSkills && session.autoSkill !== undefined ? { autoSkill: session.autoSkill } : {}),
       ...(includeSkills && Array.isArray(session.skills) ? { skills: session.skills } : {}),
@@ -849,14 +998,11 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
   }
 
   function combatModifiers(session) {
-    const skills = catalog.listSkills();
-    // Nội tại linh căn tự cấp theo linh căn (khớp catalog.decoratePlayer).
-    const sources = [...new Set([...(session.learnedSkills || []), ...rootPassiveCodes(skills, session.linhCan)])];
-    return resolvePassiveModifiers(skills, sources, session.linhCan);
+    return resolvePassiveModifiers(catalog.listSkills(), session.learnedSkills, session.linhCan);
   }
 
   function syncEffectiveVitals(session, baseSnapshot = null) {
-    const derived = session.derivedStats || deriveStats(session.stats || {}, session.equipment || {});
+    const derived = session.derivedStats || deriveStats(session.stats || {}, session.equipment || {}, session.profession);
     if (baseSnapshot) {
       session.baseMaxHp = baseSnapshot.maxHp;
       session.baseMaxMp = baseSnapshot.maxMp;
@@ -933,12 +1079,6 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
       expiresAt: now + duration * 1000,
       nextTickAt: now + 1000,
     };
-    // Cùng loại (vd. Phá Giáp Kích 3s + ấn hệ Kim 2s): giữ giá trị và thời hạn lớn hơn, không để đòn yếu ghi đè.
-    const existing = activeStatus(monster, type, now);
-    if (existing) {
-      effect.value = Math.max(effect.value, Number(existing.value || 0));
-      effect.expiresAt = Math.max(effect.expiresAt, Number(existing.expiresAt || 0));
-    }
     if (type === 'burn') burnSources.set(effect, { userId: socket.auth.sub, socketId: socket.id });
     monster.statusEffects = (monster.statusEffects || []).filter((entry) => entry.type !== type && entry.expiresAt > now);
     monster.statusEffects.push(effect);
@@ -963,22 +1103,24 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
 
   function requirePlayerSkill(session, skillCode) {
     const skill = skillByCode(skillCode);
+    if (skill.profession && skill.profession !== session.profession) {
+      throw new DomainError('SKILL_PROFESSION_MISMATCH', 'Kỹ năng không thuộc nghề nhân vật', 403);
+    }
     // Ô 1: kỹ năng common hệ thống tự gán theo vũ khí đang cầm, không cần học hay chọn.
-    const autoAssigned = skillCode === autoCommonSkillCode(session.equipment, catalog.listSkills(), session.profession);
+    const autoAssigned = skillCode === autoCommonSkillCode(session.equipment, catalog.listSkills());
     if (!autoAssigned) {
-      if ((skill.profession || null) !== (session.profession || null)) throw new DomainError('SKILL_PROFESSION_MISMATCH', 'Kỹ năng không thuộc nghề nhân vật', 403);
       if (skill.linhCan === 'COMMON') throw new DomainError('SKILL_AUTO_ASSIGNED', 'Kỹ năng common chỉ dùng qua ô tự gán theo vũ khí', 409);
       if (!matchesRoot(skill, session.linhCan)) throw new DomainError('SKILL_ROOT_MISMATCH', 'Kỹ năng không thuộc linh căn nhân vật', 403);
       if (!(session.learnedSkills || []).includes(skillCode)) throw new DomainError('SKILL_NOT_LEARNED', 'Nhân vật chưa học kỹ năng này', 409);
       if (!(session.equippedSkills || []).includes(skillCode)) throw new DomainError('SKILL_NOT_EQUIPPED', 'Kỹ năng chưa được trang bị', 409);
     }
     if (Array.isArray(skill.weaponKinds) && skill.weaponKinds.length) {
-      const weaponKind = session.equipment?.weapon?.weaponKind || session.equipment?.weapon?.basicAttack?.style;
+      const weaponKind = weaponKindOf(session.equipment);
       if (!weaponKind || !skill.weaponKinds.includes(weaponKind)) {
         throw new DomainError('WEAPON_REQUIRED', 'Kỹ năng yêu cầu trang bị đúng loại vũ khí', 409);
       }
     }
-    return skill;
+    return resolveSkillLevel(skill, session.skillLevels);
   }
 
   function rollEquipmentDropTraits(definition, monster) {
@@ -1017,17 +1159,16 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
   }
 
   function damageFor(session, monster, skill, passive, secondary, basicAttack) {
-    const derived = session.derivedStats || deriveStats(session.stats || {}, session.equipment || {});
+    const derived = session.derivedStats || deriveStats(session.stats || {}, session.equipment || {}, session.profession);
     const exl = derived.exl || {};
     const magic = String(skill ? skill.type : basicAttack?.damageType).toUpperCase() === 'MAGIC';
-    const attack = magic ? derived.mAtk : derived.pAtk;
+    const profession = professionOf(session.profession);
+    const attack = profession ? derived[profession.attack] : (magic ? derived.mAtk : derived.pAtk);
     const scalingKey = skill?.scalingStat || basicAttack?.scalingStat || (magic ? 'ene' : 'str');
-    const scaling = Number(session.stats?.[scalingKey] || 0);
+    const scaling = profession ? weightedStat(session.stats, profession.scaling) : Number(session.stats?.[scalingKey] || 0);
     const buffs = currentBuffs(session);
-    const rootDamageBonus = skill && matchesRoot(skill, session.linhCan) ? passive.skillDamagePct : 0;
-    // Ấn hệ linh căn (Mô hình A): cộng sát thương cho kỹ năng nghề.
-    const imbueDamage = Number(imbueFor(skill, session.linhCan)?.damagePct || 0);
-    const multiplier = skill ? Math.max(0.1, Number(skill.satThuong || 0)) * (1 + rootDamageBonus + imbueDamage) : 1;
+    const rootDamageBonus = skill?.linhCan === session.linhCan ? passive.skillDamagePct : 0;
+    const multiplier = skill ? Math.max(0.1, Number(skill.satThuong || 0)) * (1 + rootDamageBonus) : 1;
     const defense = Math.max(0, Number(monster.def || 0) * 2)
       * (activeStatus(monster, 'armor_break') ? 0.75 : 1)
       * (magic ? 1 : 1 - Math.min(0.75, passive.pDefPenPct))
@@ -1056,10 +1197,27 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
     const table = catalog.getLootTableById(monster.lootTableId);
     const items = catalog.listItems();
     const drops = [];
-    for (const entry of table) {
-      if (Math.random() > Number(entry.chance || 0)) continue;
+    const tierKey = String(monster?.tier || '').toUpperCase() === 'WORLD' ? 'WORLD' : String(monster?.type || 'NORMAL').toUpperCase();
+    const lootRule = BALANCE.loot || {};
+    const dropChance = Number(lootRule.dropChance?.[tierKey] ?? lootRule.dropChance?.NORMAL ?? 1);
+    const maxDrops = Math.max(0, Math.floor(Number(lootRule.maxDrops?.[tierKey] ?? lootRule.maxDrops?.NORMAL ?? table.length)));
+    const picks = [];
+    if (Math.random() < dropChance) {
+      const pool = table.filter((entry) => Number(entry.chance) > 0);
+      while (picks.length < maxDrops && pool.length) {
+        const total = pool.reduce((sum, entry) => sum + Number(entry.chance), 0);
+        let roll = Math.random() * total;
+        let index = 0;
+        while (index < pool.length - 1 && roll >= Number(pool[index].chance)) { roll -= Number(pool[index].chance); index += 1; }
+        picks.push(pool.splice(index, 1)[0]);
+      }
+    }
+    for (const bonus of lootRule.bonusDrops || []) {
+      if (Math.random() < Number(bonus.chance || 0)) picks.push({ itemId: bonus.itemId, min: 1, max: 1 });
+    }
+    for (const entry of picks) {
       const definition = items.find((item) => item.id === entry.itemId || item.maDo === entry.itemId);
-      if (!definition || definition.retired) continue;
+      if (!definition) continue;
       const minimum = Math.max(1, Math.floor(Number(entry.min || 1)));
       const maximum = Math.max(minimum, Math.floor(Number(entry.max || minimum)));
       const count = crypto.randomInt(minimum, maximum + 1);
@@ -1081,6 +1239,8 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
 
   async function rewardKill(mapCode, monster, userId, socketId, session = null) {
     io.to(roomName(mapCode)).emit('monster_death', { id: monster.id });
+    // Training dummies are for testing skills only: no loot, leech or quest progress.
+    if (isTrainingDummy(monster)) return { drops: [], questState: null };
     const drops = spawnLoot(mapCode, monster);
     if (session && Number(session.hp || 0) > 0) {
       const exl = session.derivedStats?.exl || {};
@@ -1128,9 +1288,10 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
     const session = requireSession(socket);
     await syncPlayerState(session);
     if (payload.mapCode != null && String(payload.mapCode).toLowerCase() !== session.mapCode) throw new DomainError('PLAYER_STATE_CHANGED', 'Bản đồ hiện tại không khớp', 409);
+    requireAlive(session);
+    if (payload.targetType === 'player') return combatAttackPlayer(socket, session, payload, requestId);
     const targetId = typeof payload.targetId === 'string' ? payload.targetId : '';
     if (!targetId || targetId.length > 100) throw new DomainError('INVALID_TARGET', 'Mục tiêu không hợp lệ');
-    requireAlive(session);
     const skill = payload.skillCode ? requirePlayerSkill(session, String(payload.skillCode)) : null;
     if (skill && Number(skill.satThuong || 0) <= 0) throw new DomainError('SKILL_REQUIRES_NO_TARGET', 'Kỹ năng này không dùng để tấn công mục tiêu', 409);
     const actionKey = skill ? `skill:${skill.code}` : 'basic';
@@ -1143,10 +1304,12 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
       const monster = runtime.getMonster(mapCode, targetId);
       if (!monster || monster.dead) throw new DomainError('TARGET_NOT_FOUND', 'Mục tiêu không tồn tại hoặc đã bị hạ', 404);
       const basicAttack = skill ? null : session.equipment?.weapon?.basicAttack;
-      const imbue = imbueFor(skill, session.linhCan);
-      const range = skill ? Math.max(1, Number(skill.range || 5) + Number(imbue?.rangeBonus || 0)) * SKILL_RANGE_SCALE : (basicAttack?.range ?? BASIC_ATTACK_RANGE);
+      const range = skill ? skillRange(session, skill) : (basicAttack?.range ?? BASIC_ATTACK_RANGE);
       if (Math.hypot(monster.x - session.x, monster.y - session.y) > range) throw new DomainError('TARGET_OUT_OF_RANGE', 'Mục tiêu nằm ngoài tầm đánh', 409);
-      const needsLineOfSight = skill?.requiresLineOfSight || ['staff', 'spear', 'bow', 'crossbow'].includes(basicAttack?.style);
+      // Kỹ năng được nới tầm nhờ vũ khí xa cũng phải thông đường bắn như đòn thường, tránh bắn xuyên tường.
+      const needsLineOfSight = skill
+        ? skill.requiresLineOfSight || RANGED_WEAPON_STYLES.has(session.equipment?.weapon?.basicAttack?.style)
+        : ['staff', 'spear', 'bow', 'crossbow'].includes(basicAttack?.style);
       const map = needsLineOfSight ? world.getByCode(mapCode) : null;
       if (needsLineOfSight && (!map || !clearMonsterSegment(session, monster, (x, y) => walkable(map, x, y)))) {
         throw new DomainError('TARGET_OBSTRUCTED', 'Có vật cản giữa nhân vật và mục tiêu', 409);
@@ -1155,7 +1318,7 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
 
       let mp = Number(session.mp || 0);
       if (skill) {
-        const mpCost = Math.max(0, Math.floor(Number(skill.mpTieuHao || 0)));
+        const mpCost = skillMpCost(skill, session.maxMp);
         try {
           const mutation = await store.updateVitals(
             socket.auth.sub,
@@ -1191,7 +1354,6 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
         const updated = runtime.damageMonster(mapCode, target.id, hit.damage);
         if (!updated) continue;
         applyMonsterStatus(target, skill, passive, socket);
-        if (imbue?.effect) applyMonsterStatus(target, { effect: imbue.effect, effectVal: imbue.effectVal, thoiGianBuff: imbue.duration }, passive, socket);
         updates.push({ ...updated, statusEffects: target.statusEffects || [] });
         hits.push({ targetId: target.id, ...hit, hp: updated.hp, maxHp: updated.maxHp, dead: updated.dead, miss: false });
         if (updated.dead) killed.push(target);
@@ -1204,8 +1366,13 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
         targetId,
         skillCode: skill?.code,
         skillName: skill?.name,
-        ...(skill ? { profession: session.profession, linhCan: session.linhCan, vfxForm: imbuedVfxForm(skill, session.linhCan), dienRong: skill.dienRong } : {}),
-        ...(imbue ? { imbue: { linhCan: session.linhCan, label: imbue.label, effect: imbue.effect || null } } : {}),
+        ...(skill?.level ? {
+          skillLevel: skill.level,
+          profession: skill.profession,
+          linhCan: skill.linhCan,
+          vfxForm: skill.vfxForm,
+          dienRong: skill.dienRong,
+        } : {}),
         attackStyle: skill ? undefined : (basicAttack?.style || 'melee'),
         mp,
         cooldownMs,
@@ -1236,15 +1403,15 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
     const actionKey = `skill:${skill.code}`;
     const passive = combatModifiers(session);
     const cooldownMs = skillCooldownMs(session, skill, passive);
-    const mpCost = Math.max(0, Math.floor(Number(skill.mpTieuHao || 0)));
+    const mpCost = skillMpCost(skill, session.maxMp);
     const effect = String(skill.effect || '').toLowerCase();
     const effectValue = Math.max(0, Number(skill.effectVal || 0));
     const durationMs = Math.max(0, Number(skill.thoiGianBuff || 0) * 1000);
     const before = { hp: session.hp, mp: session.mp };
     const changes = {
       mpCost,
-      hp: effect === 'heal' ? effectValue : 0,
-      mp: effect === 'restore_mp' ? effectValue : 0,
+      hp: effect === 'heal' ? skillEffectAmount(skill, session.maxHp) : 0,
+      mp: effect === 'restore_mp' ? skillEffectAmount(skill, session.maxMp) : 0,
       maxHp: session.maxHp,
       maxMp: session.maxMp,
     };
@@ -1339,6 +1506,7 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
     if (command === 'combat.skill') return castSkill(socket, payload, requestId);
     if (command === 'loot.pickup') return pickup(socket, payload, requestId);
     if (command === 'chat.send') return sendChat(socket, payload);
+    if (command === 'player.pk_mode') return setPkMode(socket, payload, requestId);
     throw new DomainError('INVALID_COMMAND', 'Command không được hỗ trợ');
   }
 
@@ -1480,7 +1648,7 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
               } : null)
               : entry,
           ]));
-          player.derivedStats = deriveStats(player.stats || {}, player.equipment);
+          player.derivedStats = deriveStats(player.stats || {}, player.equipment, player.profession);
           syncEffectiveVitals(player);
           emitPlayerState(player);
         }

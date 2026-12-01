@@ -33,6 +33,13 @@ function createShopRouter({ auth, shop, rateLimitRedis = null, onPlayerChanged =
     return res.json({ ok: true, ...data });
   }));
 
+  router.post('/player/shop/sell-batch', auth.authenticate, shopLimiter, asyncRoute(async (req, res) => {
+    const { requestId, items } = req.body || {};
+    const data = await shop.sellBatch(req.auth.sub, requestId, items);
+    await notifySync(req.auth.sub);
+    return res.json({ ok: true, ...data });
+  }));
+
   return router;
 }
 

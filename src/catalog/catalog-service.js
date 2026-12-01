@@ -1,18 +1,15 @@
 const seed = require('../data/mock-data');
 const { BALANCE, deriveStats, resolvePassiveModifiers, effectiveMaxVitals, describeEquipment, combatPower } = require('../data/balance');
-const { autoCommonSkillCode, rootLoadout, matchesRoot, rootPassiveCodes } = require('../skills/skill-loadout');
-const { createProfessionSkills } = require('../data/profession-skills');
-const { describeImbue } = require('../skills/root-imbue');
+const { autoCommonSkillCode, rootLoadout } = require('../skills/skill-loadout');
 
-// Búa và chùy đã bỏ khỏi game (Đại ca chốt 2026-11-30): giữ catalog cho Admin, không bán/rơi/trang bị.
-const RETIRED_WEAPON_KINDS = new Set(['hammer', 'mace']);
+const { SKILL_BOOK_CODE, SKILL_UPGRADE_CHANCES, cultivationUpgradeCost, resolveSkillLevel } = require('../skills/skill-progression');
 
 const clone = (value) => structuredClone(value);
 
 // Existing item overrides predate weapon roles, so classify legacy catalog IDs explicitly.
 const legacyStaves = new Set([
   'MOC_WEAPON_NGOC_TRUC_TRUONG', 'THUY_WEAPON_THUY_LONG_TRUONG', 'HOA_WEAPON_HOA_LINH_TRUONG',
-  'QUANG_WEAPON_QUANG_MINH_TRUONG', 'LOI_WEAPON_THIEN_LOI_TRUONG', 'MOC_WEAPON_CON_MU_LINH',
+  'QUANG_WEAPON_QUANG_MINH_TRUONG', 'LOI_WEAPON_THIEN_LOI_TRUONG',
 ]);
 const legacySwords = new Set([
   'WEAPON_KIEM_GO', 'WEAPON_TRUC_KIEM', 'SWORD_BAO_KHI_1', 'KIM_WEAPON_THIET_KIEM',
@@ -28,15 +25,13 @@ const legacyWeaponKinds = new Map([
 ]);
 const weaponProfiles = {
   sword: { style: 'sword', range: 26, damageType: 'PHYS', scalingStat: 'str', cooldownMs: 700, damageMultiplier: 1 },
-  blade: { style: 'blade', range: 26, damageType: 'PHYS', scalingStat: 'agi', cooldownMs: 570, damageMultiplier: 0.9 },
+  blade: { style: 'blade', range: 26, damageType: 'PHYS', scalingStat: 'agi', cooldownMs: 600, damageMultiplier: 0.9 },
   mace: { style: 'mace', range: 26, damageType: 'PHYS', cooldownMs: 880, damageMultiplier: 1.2 },
   hammer: { style: 'hammer', range: 24, damageType: 'PHYS', cooldownMs: 1050, damageMultiplier: 1.4 },
   spear: { style: 'spear', range: 36, damageType: 'PHYS', scalingStat: 'str', cooldownMs: 760, damageMultiplier: 1.05 },
-  wand: { style: 'staff', range: 56, damageType: 'MAGIC', scalingStat: 'ene', cooldownMs: 850, damageMultiplier: 1 },
-  book: { style: 'staff', range: 56, damageType: 'MAGIC', scalingStat: 'ene', cooldownMs: 850, damageMultiplier: 1 },
-  staff: { style: 'staff', range: 56, damageType: 'MAGIC', scalingStat: 'ene', cooldownMs: 850, damageMultiplier: 1 },
-  bow: { style: 'bow', range: 72, damageType: 'PHYS', scalingStat: 'agi', cooldownMs: 760, damageMultiplier: 1 },
-  crossbow: { style: 'crossbow', range: 70, damageType: 'PHYS', scalingStat: 'str', cooldownMs: 1000, damageMultiplier: 1.3 },
+  staff: { style: 'staff', range: 104, damageType: 'MAGIC', scalingStat: 'ene', cooldownMs: 920, damageMultiplier: 1 },
+  bow: { style: 'bow', range: 120, damageType: 'PHYS', scalingStat: 'agi', cooldownMs: 880, damageMultiplier: 1 },
+  crossbow: { style: 'crossbow', range: 115, damageType: 'PHYS', scalingStat: 'str', cooldownMs: 1150, damageMultiplier: 1.3 },
   melee: { style: 'melee', range: 26, damageType: 'PHYS' },
 };
 
@@ -49,7 +44,7 @@ function weaponAttack(item) {
 
 function createCatalogService() {
   let items = clone(seed.items);
-  let skills = [...clone(seed.skills), ...createProfessionSkills()];
+  let skills = clone(seed.skills);
   let monsters = clone(seed.monsterDefs || []);
   let alchemyRecipes = clone(seed.alchemyRecipes || []);
   const lootTables = new Map(Object.entries(clone(seed.lootTables || {})));
@@ -67,10 +62,7 @@ function createCatalogService() {
     result.rarity = String(result.rarity || 'NORMAL').toUpperCase();
     result.itemLevel = Math.max(1, Math.floor(Number(result.itemLevel || ((Number(result.requiredRealmStt || 1)) * 10))));
     if (String(item.type || item.loai).toUpperCase() === 'EQUIPMENT') result.equipmentInfo = describeEquipment(result);
-    if (item.slot === 'weapon') {
-      result.basicAttack = weaponAttack(item);
-      if (RETIRED_WEAPON_KINDS.has(result.basicAttack.style)) result.retired = true;
-    }
+    if (item.slot === 'weapon') result.basicAttack = weaponAttack(item);
     return result;
   }
   return {
@@ -95,14 +87,18 @@ function createCatalogService() {
     getSkillsForPlayer: async (playerService, userId) => {
       const player = await playerService.snapshot(userId);
       return {
-        // Nhân vật có nghề chỉ thấy kỹ năng của nghề (đòn cơ bản + 6 kỹ năng) và nội tại linh căn.
-        skills: clone(player.profession
-          ? skills.filter((skill) => (skill.profession === player.profession && (skill.linhCan === 'COMMON' || matchesRoot(skill, player.linhCan)))
-            || (skill.category === 'PASSIVE' && skill.linhCan === player.linhCan))
-          : skills.filter((skill) => !skill.profession)),
+        skills: clone(skills).map((skill) => resolveSkillLevel(skill, player.skillLevels)),
+        skillLevels: player.skillLevels,
+        skillProgression: {
+          bookCode: SKILL_BOOK_CODE,
+          learnBookCost: 1,
+          upgradeBookCost: 1,
+          upgradeCultivationPerLevel: cultivationUpgradeCost(1),
+          successRates: { ...SKILL_UPGRADE_CHANCES },
+        },
         learnedSkills: player.learnedSkills || [],
         equippedSkills: rootLoadout(player.equippedSkills, skills, player.linhCan || 'KIM', player.profession),
-        autoSkill: autoCommonSkillCode(player.equipment, skills, player.profession),
+        autoSkill: autoCommonSkillCode(player.equipment, skills),
         playerVersion: player.version,
       };
     },
@@ -211,15 +207,14 @@ function createCatalogService() {
       // Ô 2..5: chỉ kỹ năng chủ động đúng linh căn (dữ liệu cũ còn common/khác hệ bị lọc khi đọc).
       const equippedSkills = rootLoadout(player.equippedSkills, skills, player.linhCan || 'KIM', player.profession);
       // Ô 1: kỹ năng common tự gán theo vũ khí; `skills` trả theo đúng thứ tự ô trên HUD.
-      const autoSkill = autoCommonSkillCode(equipment, skills, player.profession);
+      const autoSkill = autoCommonSkillCode(equipment, skills);
       const equippedSkillDefinitions = [autoSkill, ...equippedSkills]
         .map((code) => skills.find((skill) => skill.code === code))
         .filter(Boolean)
+        .map((skill) => resolveSkillLevel(skill, player.skillLevels))
         .map((skill, index) => (index === 0 && skill.code === autoSkill ? { ...skill, autoAssigned: true } : skill));
-      const derivedStats = deriveStats(player.stats || {}, equipment);
-      // Nội tại linh căn tự cấp theo linh căn, không phụ thuộc nghề hay việc đã học.
-      const passiveSources = [...new Set([...learnedSkills, ...rootPassiveCodes(skills, player.linhCan)])];
-      const passive = resolvePassiveModifiers(skills, passiveSources, player.linhCan);
+      const derivedStats = deriveStats(player.stats || {}, equipment, player.profession);
+      const passive = resolvePassiveModifiers(skills, learnedSkills, player.linhCan);
       const effectiveVitals = effectiveMaxVitals(player, derivedStats, passive);
       const hasVitalsContext = player.maxHp != null || player.maxMp != null || player.stats != null
         || Object.values(equipment).some(Boolean) || learnedSkills.length > 0;
@@ -232,7 +227,7 @@ function createCatalogService() {
         tuViLenCap: player.tuViLenCap || player.canhGioi?.tuViTienCap || 1,
         stats: player.stats || {},
         equipment,
-        learnedSkills: passiveSources,
+        learnedSkills,
       });
       const legacyEquipment = {
         vuKhi: equipment.weapon,
@@ -254,8 +249,6 @@ function createCatalogService() {
         learnedSkills,
         equippedSkills,
         autoSkill,
-        profession: player.profession || null,
-        rootImbue: player.profession ? describeImbue(player.linhCan || 'KIM') : null,
         skills: equippedSkillDefinitions,
         derivedStats,
         ...(hasVitalsContext ? {

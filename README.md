@@ -16,7 +16,7 @@ npm start
 
 FE local mặc định kết nối BE ở `http://localhost:3800`. `CORS_ORIGIN` nhận một origin hoặc danh sách cách nhau bằng dấu phẩy. Cấu hình mẫu cho phép các cổng FE local 3000, 3001 và 4200.
 
-BE lắng nghe tại `http://localhost:3800` theo mặc định; có thể đổi bằng biến môi trường `PORT`. Import [schema.sql](schema.sql) vào MySQL mới. Với database đã có, chạy các migration theo thứ tự: [20261104_player_progression.sql](migrations/20261104_player_progression.sql), [20261107_respawn_position_version.sql](migrations/20261107_respawn_position_version.sql), sau đó [20261112_economy_mail_retention.sql](migrations/20261112_economy_mail_retention.sql). Node 24 được yêu cầu; script `start`/`dev` đọc `.env` bằng runtime option của Node.
+BE lắng nghe tại `http://localhost:3800` theo mặc định; có thể đổi bằng biến môi trường `PORT`. Import [schema.sql](schema.sql) vào MySQL mới. Với database đã có, chạy các migration theo thứ tự: [20261104_player_progression.sql](migrations/20261104_player_progression.sql), [20261107_respawn_position_version.sql](migrations/20261107_respawn_position_version.sql), [20261112_economy_mail_retention.sql](migrations/20261112_economy_mail_retention.sql), sau đó [20261130_player_profession.sql](migrations/20261130_player_profession.sql) và [20261130_player_profession_backfill.sql](migrations/20261130_player_profession_backfill.sql) (bắt buộc chạy trước khi khởi động BE mới, nếu thiếu mọi API nhân vật sẽ lỗi `Unknown column 'profession'`). Node 24 được yêu cầu; script `start`/`dev` đọc `.env` bằng runtime option của Node.
 
 ## API chính
 

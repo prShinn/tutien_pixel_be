@@ -1,12 +1,12 @@
 const { DomainError } = require('./domain');
 const crypto = require('node:crypto');
-const { breakthroughThreshold } = require('./data/balance');
+const { breakthroughThreshold, professionOf, defaultProfessionFor } = require('./data/balance');
 const { validateRequestId } = require('./inventory/inventory-service');
-const { starterLoadout } = require('./skills/skill-loadout');
-const { PROFESSIONS } = require('./data/profession-skills');
 
 const statKeys = ['str', 'agi', 'vit', 'ene'];
 const minCreationStat = 5;
+// Vũ khí tân thủ phát theo nghề (chỉ bỏ vào túi).
+const STARTER_WEAPON_CODE = 'WEAPON_KIEM_GO';
 const creationBonusPoints = 10;
 
 function normalizeCreationStats(value) {
@@ -30,8 +30,6 @@ function createPlayerService({ store, catalog, world }) {
     if (!['MALE', 'FEMALE'].includes(gender)) throw new DomainError('INVALID_GENDER', 'Giới tính nhân vật không hợp lệ');
     const root = catalog.getRootByCode(String(input.linhCan || 'KIM').toUpperCase());
     if (!root) throw new DomainError('INVALID_ROOT', 'Linh căn không tồn tại trong catalog');
-    const profession = input.profession ?? null;
-    if (!Object.hasOwn(PROFESSIONS, String(profession))) throw new DomainError('INVALID_PROFESSION', 'Nghề nghiệp không hợp lệ');
     const startingWorld = world.getDefault();
     const spawnTile = startingWorld?.jsonMap?.[startingWorld.spawnY]?.[startingWorld.spawnX];
     if (!realm || !startingWorld || !Number.isSafeInteger(startingWorld.spawnX) || !Number.isSafeInteger(startingWorld.spawnY)
@@ -39,9 +37,17 @@ function createPlayerService({ store, catalog, world }) {
       throw new DomainError('STARTING_CONTENT_UNAVAILABLE', 'Chưa có cảnh giới hoặc bản đồ khởi đầu hợp lệ', 503);
     }
     const stats = normalizeCreationStats(input.stats);
-    // Mô hình A: kỹ năng theo nghề. Khởi đầu lĩnh hội + gán 2 kỹ năng nghề tier 1 và nội tại linh căn;
-    // ô 1 (đòn cơ bản Ngũ Hành của nghề) tự gán, các kỹ năng còn lại mở dần theo cảnh giới.
-    const { learnedSkills: initialLearnedSkills, equippedSkills: initialEquippedSkills } = starterLoadout(catalog.listSkills(), profession, root.id);
+    // Ai vào tu tiên cũng có nghề: không gửi thì gán mặc định theo chỉ số; đã gửi thì phải đúng mã.
+    const rawProfession = input.profession == null || input.profession === '' ? null : input.profession;
+    const profession = rawProfession === null ? defaultProfessionFor(stats)
+      : typeof rawProfession === 'string' ? rawProfession.toUpperCase() : null;
+    if (!professionOf(profession)) throw new DomainError('INVALID_PROFESSION', 'Nghề nghiệp không hợp lệ');
+    const allSkills = catalog.listSkills();
+    const rootPassive = allSkills.find((skill) => skill.linhCan === root.id && String(skill.category || '').toUpperCase() === 'PASSIVE');
+    const initialLearnedSkills = rootPassive ? [rootPassive.code] : [];
+    const initialEquippedSkills = [];
+    const starterWeapon = catalog.getItemByCode(professionOf(profession)?.starterWeapon || STARTER_WEAPON_CODE);
+    const initialItems = starterWeapon?.slot === 'weapon' ? [starterWeapon.id] : [];
     const created = await store.createPlayer(userId, {
       id: `plr_${crypto.randomUUID()}`,
       name,
@@ -51,6 +57,7 @@ function createPlayerService({ store, catalog, world }) {
       stats,
       initialLearnedSkills,
       initialEquippedSkills,
+      initialItems,
       realmCode: realm.code,
       realmStage: 1,
       tuVi: 0,
@@ -95,22 +102,6 @@ function createPlayerService({ store, catalog, world }) {
   }
 
   async function snapshot(userId) { return decorate(await store.playerSnapshot(userId)); }
-
-  // Nhân vật cũ (profession NULL) chọn nghề 1 lần. Vũ khí đang mặc sai nghề được tháo về túi.
-  async function chooseProfession(userId, input) {
-    validateRequestId(input?.requestId);
-    const profession = typeof input?.profession === 'string' ? input.profession.trim().toUpperCase() : '';
-    if (!Object.hasOwn(PROFESSIONS, profession)) throw new DomainError('INVALID_PROFESSION', 'Nghề nghiệp không hợp lệ');
-    const current = await snapshot(userId);
-    // Không chặn sớm khi đã có nghề: retry cùng requestId phải nhận lại kết quả cũ (store dedup trước,
-    // rồi mới kiểm PROFESSION_ALREADY_SET dưới khóa FOR UPDATE).
-    const weapon = current.equipment?.weapon;
-    const weaponKind = weapon?.weaponKind || weapon?.basicAttack?.style;
-    const unequipWeaponCode = weapon && !PROFESSIONS[profession].weaponKinds.includes(weaponKind) ? weapon.itemCode : null;
-    const loadout = starterLoadout(catalog.listSkills(), profession, current.linhCan || 'KIM');
-    const mutation = await store.chooseProfession(userId, input.requestId, profession, { ...loadout, unequipWeaponCode });
-    return { ok: true, player: decorate(mutation.player), result: mutation.result };
-  }
 
   async function power(userId) {
     const player = await snapshot(userId);
@@ -180,7 +171,7 @@ function createPlayerService({ store, catalog, world }) {
     return store.listWalletLedger(userId, { currency, limit, cursor: query?.cursor || null });
   }
 
-  return { create, snapshot, chooseProfession, decorate, power, allocateStats, update, respawn, walletLedger };
+  return { create, snapshot, decorate, power, allocateStats, update, respawn, walletLedger };
 }
 
 module.exports = { createPlayerService };

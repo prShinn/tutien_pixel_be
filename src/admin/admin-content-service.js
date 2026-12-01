@@ -59,17 +59,24 @@ function parseMonster(input, catalog) {
   }
   const localAsset = typeof img === 'string' && /^(?:\.\/)?assets\/[A-Za-z0-9_/-]+\.png$/.test(img);
   const prefix = 'data:image/png;base64,';
-  if (!localAsset && (typeof img !== 'string' || !img.startsWith(prefix) || img.length > 24000)) {
+  // Studio sprites: single 32/48/64 image, or a 256 px 4x4 sheet (idle/walk/attack/hit) like catalog monsters.
+  const anim = input.animation;
+  const gridSheet = anim != null && typeof anim === 'object' && anim.kind === 'grid' && anim.cols === 4 && anim.rows === 4
+    && validInt(anim.width, 12, 40) && validInt(anim.height, 12, 40);
+  if (anim != null && !gridSheet && !localAsset) {
+    throw new DomainError('INVALID_MONSTER_IMAGE', 'Animation sprite quái không hợp lệ');
+  }
+  if (!localAsset && (typeof img !== 'string' || !img.startsWith(prefix) || img.length > (gridSheet ? 220000 : 24000))) {
     throw new DomainError('INVALID_MONSTER_IMAGE', 'Sprite phải là PNG hợp lệ và không được vượt giới hạn dung lượng');
   }
   if (!localAsset) {
     const data = img.slice(prefix.length);
     const png = Buffer.from(data, 'base64');
     const size = png.length >= 33 ? png.readUInt32BE(16) : 0;
-    if (png.toString('base64') !== data || ![32, 48, 64].includes(size)
+    if (png.toString('base64') !== data || !(gridSheet ? size === 256 : [32, 48, 64].includes(size))
         || png.subarray(0, 16).toString('hex') !== '89504e470d0a1a0a0000000d49484452'
         || png.readUInt32BE(20) !== size) {
-      throw new DomainError('INVALID_MONSTER_IMAGE', 'Sprite phải là PNG vuông 32, 48 hoặc 64 px');
+      throw new DomainError('INVALID_MONSTER_IMAGE', 'Sprite phải là PNG vuông 32, 48, 64 px hoặc sheet 4×4 256 px');
     }
   }
   const lootTableId = input.lootTableId;
@@ -78,7 +85,8 @@ function parseMonster(input, catalog) {
     throw new DomainError('INVALID_MONSTER_LOOT_TABLE', `Bảng rớt của quái không tồn tại: ${String(lootTableId).slice(0, 64)}`);
   }
   const color = /^#[0-9a-f]{6}$/i.test(input.color || '') ? input.color : root.color;
-  return { ...input, id, code, name, img, type, linhCan, nguHanh: Array.isArray(input.nguHanh) ? input.nguHanh : [linhCan], color,
+  const animation = gridSheet ? { kind: 'grid', cols: 4, rows: 4, width: anim.width, height: anim.height } : (localAsset ? anim : undefined);
+  return { ...input, animation, id, code, name, img, type, linhCan, nguHanh: Array.isArray(input.nguHanh) ? input.nguHanh : [linhCan], color,
     level, hp, maxHp: validInt(input.maxHp, 1, 10000000) ? input.maxHp : hp, atk, def, speed, respawnMs };
 }
 

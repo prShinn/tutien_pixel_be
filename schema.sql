@@ -15,7 +15,9 @@ CREATE TABLE IF NOT EXISTS auth_refresh_tokens (
 ) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS players (
   id VARCHAR(64) PRIMARY KEY, user_id VARCHAR(64) NOT NULL UNIQUE, name VARCHAR(24) NOT NULL UNIQUE,
-  gender ENUM('MALE', 'FEMALE') NOT NULL DEFAULT 'MALE', linh_can VARCHAR(32) NOT NULL DEFAULT 'KIM', profession ENUM('MELEE', 'ARCHER', 'MAGE') NULL,
+  gender ENUM('MALE', 'FEMALE') NOT NULL DEFAULT 'MALE', linh_can VARCHAR(32) NOT NULL DEFAULT 'KIM',
+  profession VARCHAR(16) NULL,
+  pk_mode VARCHAR(16) NOT NULL DEFAULT 'TU_LUYEN', pk_last_combat_at DATETIME(3) NULL,
   realm_code VARCHAR(64) NOT NULL, realm_stage INT NOT NULL DEFAULT 1, tu_vi BIGINT NOT NULL DEFAULT 0,
   tu_vi_linh_can BIGINT NOT NULL DEFAULT 0, hp INT NOT NULL DEFAULT 100, max_hp INT NOT NULL DEFAULT 100,
   mp INT NOT NULL DEFAULT 50, max_mp INT NOT NULL DEFAULT 50,
@@ -43,6 +45,14 @@ CREATE TABLE IF NOT EXISTS player_equipment (
 CREATE TABLE IF NOT EXISTS player_skills (
   player_id VARCHAR(64) NOT NULL, skill_code VARCHAR(64) NOT NULL, learned_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   PRIMARY KEY (player_id, skill_code), CONSTRAINT fk_player_skill_player FOREIGN KEY (player_id) REFERENCES players(id)
+) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS player_skill_levels (
+  player_id VARCHAR(64) NOT NULL, skill_code VARCHAR(64) NOT NULL,
+  skill_level TINYINT UNSIGNED NOT NULL,
+  PRIMARY KEY (player_id, skill_code),
+  CONSTRAINT fk_skill_level_learned FOREIGN KEY (player_id, skill_code)
+    REFERENCES player_skills (player_id, skill_code) ON DELETE CASCADE,
+  CONSTRAINT chk_player_skill_level CHECK (skill_level BETWEEN 2 AND 7)
 ) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS player_equipped_skills (
   player_id VARCHAR(64) NOT NULL, slot TINYINT UNSIGNED NOT NULL, skill_code VARCHAR(64) NOT NULL,
