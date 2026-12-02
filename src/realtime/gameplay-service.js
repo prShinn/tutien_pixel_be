@@ -254,15 +254,29 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
   }
 
   // PK flag is persisted in players.pk_mode (loaded into the session by players.snapshot); defaults to Tu luyện.
-  // Leaving Tàn sát is locked for 15 minutes after the last PvP kill or PvP death.
+  // Leaving Tàn sát is locked for 3–5 minutes after the last PvP kill or PvP death:
+  // 3 phút cho lần đầu, +1 phút mỗi lần giao chiến thêm trong 30 phút gần nhất, tối đa 5 phút.
   const PK_MODES = new Set(['TU_LUYEN', 'TAN_SAT']);
-  const PK_LOCK_MS = 15 * 60 * 1000;
+  const PK_LOCK_MIN_MS = 3 * 60 * 1000;
+  const PK_LOCK_MAX_MS = 5 * 60 * 1000;
+  const PK_LOCK_STEP_MS = 60 * 1000;
+  const PK_EVENT_WINDOW_MS = 30 * 60 * 1000;
+  // Số lần giết/bị giết gần đây của người chơi (bộ nhớ phiên) quyết định thời gian khóa.
+  function pkLockMsFor(session) {
+    const since = Date.now() - PK_EVENT_WINDOW_MS;
+    const events = (session?.pkEvents || []).filter((at) => at > since).length;
+    return Math.min(PK_LOCK_MAX_MS, PK_LOCK_MIN_MS + Math.max(0, events - 1) * PK_LOCK_STEP_MS);
+  }
+  function recordPkEvent(session) {
+    const since = Date.now() - PK_EVENT_WINDOW_MS;
+    session.pkEvents = [...(session.pkEvents || []).filter((at) => at > since), Date.now()];
+  }
   function pkModeOf(session) {
     return PK_MODES.has(session?.pkMode) ? session.pkMode : 'TU_LUYEN';
   }
   function pkLockedUntil(session) {
     const at = session?.pkLastCombatAt ? new Date(session.pkLastCombatAt).getTime() : 0;
-    return at ? at + PK_LOCK_MS : 0;
+    return at ? at + pkLockMsFor(session) : 0;
   }
 
   // Towns/cities and maps flagged safe never allow PvP; everything else follows the PK flags.
@@ -285,8 +299,8 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
     const release = cooldown(session, 'pk_mode', 3000);
     let result;
     try {
-      // Store re-checks the 15-minute lock inside the row lock, so the DB stays authoritative.
-      ({ result } = await store.setPkMode(socket.auth.sub, requestId, mode, PK_LOCK_MS));
+      // Store re-checks the lock (3–5 phút) inside the row lock, so the DB stays authoritative.
+      ({ result } = await store.setPkMode(socket.auth.sub, requestId, mode, pkLockMsFor(session)));
     } catch (error) {
       release();
       throw error;
@@ -350,6 +364,8 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
             const at = await store.markPkCombat([session.userId, target.userId]);
             session.pkLastCombatAt = at;
             target.pkLastCombatAt = at;
+            recordPkEvent(session);
+            recordPkEvent(target);
             for (const actor of [session, target]) io.to(actor.socketId).emit('player_pk_lock', { pkLockedUntil: pkLockedUntil(actor) });
           } catch (error) {
             process.stderr.write(`${JSON.stringify({ level: 'error', event: 'pk_combat_mark_failed', code: error.code || 'UNKNOWN' })}\n`);
