@@ -1,6 +1,7 @@
 const { DomainError } = require('./domain');
 const crypto = require('node:crypto');
 const { breakthroughThreshold, professionOf, defaultProfessionFor } = require('./data/balance');
+const { starterLoadout } = require('./skills/skill-loadout');
 const { validateRequestId } = require('./inventory/inventory-service');
 
 const statKeys = ['str', 'agi', 'vit', 'ene'];
@@ -43,9 +44,8 @@ function createPlayerService({ store, catalog, world }) {
       : typeof rawProfession === 'string' ? rawProfession.toUpperCase() : null;
     if (!professionOf(profession)) throw new DomainError('INVALID_PROFESSION', 'Nghề nghiệp không hợp lệ');
     const allSkills = catalog.listSkills();
-    const rootPassive = allSkills.find((skill) => skill.linhCan === root.id && String(skill.category || '').toUpperCase() === 'PASSIVE');
-    const initialLearnedSkills = rootPassive ? [rootPassive.code] : [];
-    const initialEquippedSkills = [];
+    // Kỹ năng khởi đầu của nghề (tier 1, gán sẵn) cùng nội tại linh căn.
+    const { learnedSkills: initialLearnedSkills, equippedSkills: initialEquippedSkills } = starterLoadout(allSkills, profession, root.id);
     const starterWeapon = catalog.getItemByCode(professionOf(profession)?.starterWeapon || STARTER_WEAPON_CODE);
     const initialItems = starterWeapon?.slot === 'weapon' ? [starterWeapon.id] : [];
     const created = await store.createPlayer(userId, {

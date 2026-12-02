@@ -36,6 +36,12 @@ function autoCommonSkillCode(equipment, skills, profession) {
   return exists(DEFAULT_AUTO_COMMON) ? DEFAULT_AUTO_COMMON : null;
 }
 
+// Kỹ năng nghề có `weaponKinds` (vd Thiên Lôi Ngự Kiếm Quyết: chiến binh cầm kiếm) chỉ lĩnh hội/trang bị khi đang cầm đúng loại vũ khí.
+function weaponAllows(skill, equipment) {
+  if (!skill?.profession || !Array.isArray(skill.weaponKinds) || !skill.weaponKinds.length) return true;
+  return skill.weaponKinds.includes(weaponKindOf(equipment));
+}
+
 // Kỹ năng nghề mang `linhCan: 'ANY'`: dùng được với mọi linh căn (linh căn chỉ ấn hệ lên kỹ năng).
 function matchesRoot(skill, linhCan) {
   return Boolean(skill) && (skill.linhCan === linhCan || (Boolean(skill.profession) && skill.linhCan === 'ANY'));
@@ -66,7 +72,7 @@ function rootLoadout(equippedCodes, skills, linhCan, profession) {
   for (const code of equippedCodes || []) {
     if (seen.has(code)) continue;
     const skill = skills.find((entry) => entry.code === code);
-    if (!isSelectableRootSkill(skill, linhCan) || (skill.profession && skill.profession !== profession)) continue;
+    if (!isSelectableRootSkill(skill, linhCan) || (skill.profession && skill.profession !== profession) || (profession && !skill.profession)) continue;
     seen.add(code);
     result.push(code);
     if (result.length >= MAX_ROOT_SKILL_SLOTS) break;
@@ -81,6 +87,7 @@ module.exports = {
   weaponKindOf,
   autoCommonSkillCode,
   matchesRoot,
+  weaponAllows,
   rootPassiveCodes,
   starterLoadout,
   isSelectableRootSkill,

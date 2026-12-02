@@ -1,6 +1,6 @@
 const { DomainError } = require('../domain');
 const { validateRequestId } = require('../inventory/inventory-service');
-const { MAX_ROOT_SKILL_SLOTS, autoCommonSkillCode, matchesRoot } = require('./skill-loadout');
+const { MAX_ROOT_SKILL_SLOTS, autoCommonSkillCode, matchesRoot, weaponAllows } = require('./skill-loadout');
 
 const { MAX_SKILL_LEVEL, SKILL_UPGRADE_CHANCES, isUpgradeableSkill, resolveSkillLevel } = require('./skill-progression');
 
@@ -16,6 +16,7 @@ function createSkillService({ store, catalog, players }) {
     const player = await players.snapshot(userId);
     if (player.profession && skill.profession !== player.profession) throw new DomainError('SKILL_PROFESSION_MISMATCH', 'Kỹ năng không thuộc nghề nhân vật', 403);
     if (!matchesRoot(skill, player.linhCan)) throw new DomainError('SKILL_ROOT_MISMATCH', 'Kỹ năng không thuộc linh căn nhân vật', 403);
+    if (!weaponAllows(skill, player.equipment)) throw new DomainError('WEAPON_REQUIRED', 'Kỹ năng yêu cầu trang bị đúng loại vũ khí của nghề', 409);
     const requiredRealmStt = Math.max(1, Number(skill.tier || 1));
     const playerRealmStt = Number(player.canhGioi?.stt || 1);
     if (playerRealmStt < requiredRealmStt) throw new DomainError('REALM_TOO_LOW', 'Cảnh giới chưa đủ để lĩnh hội kỹ năng', 409);
@@ -84,6 +85,9 @@ function createSkillService({ store, catalog, players }) {
     }
     if (selected.some((skill) => !matchesRoot(skill, player.linhCan))) {
       throw new DomainError('SKILL_ROOT_MISMATCH', 'Chỉ được trang bị kỹ năng thuộc linh căn nhân vật', 403);
+    }
+    if (selected.some((skill) => !weaponAllows(skill, player.equipment))) {
+      throw new DomainError('WEAPON_REQUIRED', 'Kỹ năng yêu cầu trang bị đúng loại vũ khí của nghề', 409);
     }
     const mutation = await store.equipSkills(userId, input.requestId, skillCodes);
     const autoSkill = autoCommonSkillCode(player.equipment, skills, player.profession);

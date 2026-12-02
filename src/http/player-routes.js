@@ -23,11 +23,6 @@ function createPlayerRouter({ auth, players, onPlayerChanged = null }) {
     const player = await players.create(req.auth.sub, req.body);
     return res.status(201).json({ ...player, player });
   }));
-  router.post('/profession', asyncRoute(async (req, res) => {
-    const data = await players.chooseProfession(req.auth.sub, req.body);
-    await notifySync(req.auth.sub);
-    return res.json(data);
-  }));
   router.post('/stats/allocate', asyncRoute(async (req, res) => {
     const data = await players.allocateStats(req.auth.sub, req.body);
     await notifySync(req.auth.sub);
