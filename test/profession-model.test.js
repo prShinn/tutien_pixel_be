@@ -21,8 +21,10 @@ test('each profession has one basic strike and six root-agnostic skills unlocked
   for (const profession of Object.keys(PROFESSIONS)) {
     assert.equal(byCode.get(`NGU_HANH_${profession}`)?.linhCan, 'COMMON', `${profession} basic`);
     const skills = kit(profession);
-    assert.equal(skills.length, 6, `${profession} kit size`);
-    assert.deepEqual(skills.map((skill) => skill.tier), [1, 1, 2, 3, 4, 5]);
+    // Chiến Binh có thêm kỹ năng lướt áp sát (CB_LUOT_BO) ở cuối bộ.
+    const expectedTiers = profession === 'MELEE' ? [1, 1, 2, 3, 4, 5, 2] : [1, 1, 2, 3, 4, 5];
+    assert.equal(skills.length, expectedTiers.length, `${profession} kit size`);
+    assert.deepEqual(skills.map((skill) => skill.tier), expectedTiers);
   }
   assert.equal(allSkills.filter((skill) => /^(MELEE|ARCHER|MAGE)_[A-Z]+_\d$/.test(skill.code)).length, 0, 'profession x root matrix is gone');
 });

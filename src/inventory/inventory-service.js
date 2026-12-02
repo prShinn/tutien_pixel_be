@@ -51,12 +51,18 @@ function createInventoryService({ store, catalog, players }) {
       const healMp = Math.floor(Number(item.healMp || 0));
       const statBoost = Math.floor(Number(item.statBoost || 0));
       const statKey = String(item.statKey || 'str').toLowerCase();
+      // Bình hồi dần: regenHpPerSec HP mỗi giây trong regenDurationSec giây (buff chạy ở realtime).
+      const regenHpPerSec = Math.floor(Number(item.regenHpPerSec || 0));
+      const regenDurationSec = regenHpPerSec > 0 ? Math.floor(Number(item.regenDurationSec || 10)) : 0;
+      if (![regenHpPerSec, regenDurationSec].every(Number.isSafeInteger) || regenHpPerSec < 0 || regenDurationSec < 0 || regenDurationSec > 120) {
+        throw new DomainError('INVALID_ITEM_EFFECT', 'Hiệu ứng hồi dần không hợp lệ', 409);
+      }
       if (![healHp, healMp, statBoost].every(Number.isSafeInteger) || healHp < 0 || healMp < 0 || statBoost < 0
           || (statBoost > 0 && !['str', 'agi', 'vit', 'ene'].includes(statKey))) {
         throw new DomainError('INVALID_ITEM_EFFECT', 'Hiệu ứng vật phẩm không hợp lệ', 409);
       }
-      if (healHp + healMp + statBoost === 0) throw new DomainError('ITEM_USE_NOT_SUPPORTED', 'Vật phẩm này chưa có hiệu ứng sử dụng', 409);
-      return { kind: 'potion', healHp, healMp, statBoost, statKey };
+      if (healHp + healMp + statBoost + regenHpPerSec === 0) throw new DomainError('ITEM_USE_NOT_SUPPORTED', 'Vật phẩm này chưa có hiệu ứng sử dụng', 409);
+      return { kind: 'potion', healHp, healMp, statBoost, statKey, regenHpPerSec, regenDurationSec };
     }
     throw new DomainError('ITEM_USE_NOT_SUPPORTED', 'Vật phẩm này chưa hỗ trợ sử dụng', 409);
   }

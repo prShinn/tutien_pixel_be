@@ -169,6 +169,66 @@ function makeTerrain(kind) {
   return { ground, objects, elevation, collision };
 }
 
+// Thành trì thu nhỏ (200×140) để test: tường bao, 2 cổng, đường lát đá và mỗi NPC đứng trong một căn nhà riêng.
+const CITY_W = 200;
+const CITY_H = 140;
+const CITY_SPAWN = { x: 100, y: 70 };
+const CITY_HOUSE_W = 32;
+const CITY_HOUSE_H = 24;
+// [id NPC, x0, y0 (góc trái-trên căn nhà), cửa quay về "south" | "north"]
+const CITY_HOUSES = [
+  ["npc_tho_ren", 12, 14, "south"],
+  ["npc_truong_thon", 56, 14, "south"],
+  ["npc_duoc_su", 113, 14, "south"],
+  ["npc_thuong_nhan", 157, 14, "south"],
+  ["npc_giao_dau", 84, 98, "north"],
+];
+// NPC đứng giữa nhà, lệch về phía trong (xa cửa) để người chơi đứng ở cửa vẫn trong tầm tương tác.
+const cityHouseNpcPosition = (id) => {
+  const house = CITY_HOUSES.find((entry) => entry[0] === id);
+  return { x: house[1] + CITY_HOUSE_W / 2, y: house[2] + CITY_HOUSE_H / 2 + (house[3] === "south" ? -2 : 2) };
+};
+
+function makeCompactCity() {
+  const ground = Array.from({ length: CITY_H }, () => Array(CITY_W).fill(4));
+  const objects = Array.from({ length: CITY_H }, () => Array(CITY_W).fill(-1));
+  const elevation = Array.from({ length: CITY_H }, () => Array(CITY_W).fill(0));
+  const cx = CITY_SPAWN.x, cy = CITY_SPAWN.y;
+  const paint = (x0, y0, x1, y1, tile) => {
+    for (let y = y0; y <= y1; y += 1) for (let x = x0; x <= x1; x += 1) if (ground[y]?.[x] !== undefined) ground[y][x] = tile;
+  };
+  // Đường chính: trục dọc từ cổng Bắc xuống nhà Giáo Đầu, trục ngang từ tường Tây tới cổng Đông, quảng trường giữa.
+  paint(cx - 6, 0, cx + 5, 97, 7);
+  paint(0, cy - 6, CITY_W - 1, cy + 5, 7);
+  for (let y = 0; y < CITY_H; y += 1) for (let x = 0; x < CITY_W; x += 1) {
+    if (Math.hypot(x - cx, y - cy) <= 22) ground[y][x] = 7;
+  }
+  // Tường bao dày 3 ô, mở cổng Bắc (x 94..105) và cổng Đông (y 64..75).
+  for (let y = 0; y < CITY_H; y += 1) for (let x = 0; x < CITY_W; x += 1) {
+    const edge = x < 3 || y < 3 || x >= CITY_W - 3 || y >= CITY_H - 3;
+    const northGate = y < 3 && x >= cx - 6 && x < cx + 6;
+    const eastGate = x >= CITY_W - 3 && y >= cy - 6 && y < cy + 6;
+    if (edge && !northGate && !eastGate) { objects[y][x] = 3; elevation[y][x] = 1; }
+  }
+  // Mỗi NPC một căn nhà: tường dày 2 ô, cửa rộng 8 ô, lối lát đá nối ra đường chính.
+  for (const [, x0, y0, door] of CITY_HOUSES) {
+    const x1 = x0 + CITY_HOUSE_W - 1, y1 = y0 + CITY_HOUSE_H - 1;
+    const doorX0 = x0 + CITY_HOUSE_W / 2 - 4, doorX1 = doorX0 + 7;
+    for (let y = y0; y <= y1; y += 1) for (let x = x0; x <= x1; x += 1) {
+      const wall = x < x0 + 2 || x > x1 - 2 || y < y0 + 2 || y > y1 - 2;
+      const doorRows = door === "south" ? y > y1 - 2 : y < y0 + 2;
+      const inDoor = doorRows && x >= doorX0 && x <= doorX1;
+      ground[y][x] = 4;
+      objects[y][x] = wall && !inDoor ? 3 : -1;
+      elevation[y][x] = wall && !inDoor ? 2 : 0;
+    }
+    if (door === "south") paint(doorX0, y1 + 1, doorX1, cy - 7, 7);
+    else paint(doorX0, cy + 6, doorX1, y0 - 1, 7);
+  }
+  const collision = ground.map((row, y) => row.map((tile, x) => objects[y][x] >= 0 ? objects[y][x] : tile));
+  return { ground, objects, elevation, collision };
+}
+
 const realmDefinitions = [
   { id: 1, stt: 1, code: "LUYEN_THE", tenCanhGioi: "Luyện Thể", soTang: 9, heSoTang: 1.24, moTa: "Rèn luyện thân thể, đặt nền móng tu tiên.", danPhaCanh: "DAN_PHI_THANG" },
   { id: 2, stt: 2, code: "KHI_DONG", tenCanhGioi: "Khí Động", soTang: 9, heSoTang: 1.24, moTa: "Cảm nhận linh khí, khai mở kinh mạch và vận hành chu thiên.", danPhaCanh: "DAN_KHI_NGUNG" },
@@ -298,6 +358,14 @@ const items = [
     moTa: "Phần thưởng nhiệm vụ, dùng để học hoặc nâng tầng kỹ năng." },
   { id: "STONE_LINH_NHO", maDo: "STONE_LINH_NHO", tenDo: "Linh Thạch Nhỏ", name: "Linh Thạch Nhỏ", icon: "💎", loai: "STONE", type: "STONE", shopCategory: "ALCHEMY", giaTriTuVi: 120, giaMua: 20, giaBan: 10, moTa: "Một viên linh thạch chứa linh khí non trẻ. Dùng hấp thụ Tu Vi hoặc làm dẫn linh luyện đan." },
   { id: "HUYET_NGOC_NHO", maDo: "HUYET_NGOC_NHO", tenDo: "Huyết Ngọc Nhỏ", name: "Huyết Ngọc Nhỏ", icon: "🧪", loai: "POTION", type: "POTION", shopCategory: "ALCHEMY", healHp: 60, giaMua: 30, giaBan: 15, moTa: "Hồi phục một lượng HP." },
+  { id: "HUYET_BINH_50", maDo: "HUYET_BINH_50", tenDo: "Huyết Bình Sơ Cấp", name: "Huyết Bình Sơ Cấp", icon: "🧪", loai: "POTION", type: "POTION", shopCategory: "ALCHEMY", healHp: 50, giaMua: 25, giaBan: 12, moTa: "Bình máu hồi trực tiếp 50 HP ngay khi dùng." },
+  { id: "HUYET_BINH_70", maDo: "HUYET_BINH_70", tenDo: "Huyết Bình Trung Cấp", name: "Huyết Bình Trung Cấp", icon: "🧪", loai: "POTION", type: "POTION", shopCategory: "ALCHEMY", healHp: 70, giaMua: 35, giaBan: 17, moTa: "Bình máu hồi trực tiếp 70 HP ngay khi dùng." },
+  { id: "HUYET_BINH_90", maDo: "HUYET_BINH_90", tenDo: "Huyết Bình Cao Cấp", name: "Huyết Bình Cao Cấp", icon: "🧪", loai: "POTION", type: "POTION", shopCategory: "ALCHEMY", healHp: 90, giaMua: 45, giaBan: 22, moTa: "Bình máu hồi trực tiếp 90 HP ngay khi dùng." },
+  { id: "HUYET_BINH_100", maDo: "HUYET_BINH_100", tenDo: "Huyết Bình Tuyệt Phẩm", name: "Huyết Bình Tuyệt Phẩm", icon: "🧪", loai: "POTION", type: "POTION", shopCategory: "ALCHEMY", healHp: 100, giaMua: 50, giaBan: 25, moTa: "Bình máu hồi trực tiếp 100 HP ngay khi dùng." },
+  { id: "DUONG_HUYET_5", maDo: "DUONG_HUYET_5", tenDo: "Dưỡng Huyết Bình Nhỏ", name: "Dưỡng Huyết Bình Nhỏ", icon: "💧", loai: "POTION", type: "POTION", shopCategory: "ALCHEMY", regenHpPerSec: 5, regenDurationSec: 10, giaMua: 30, giaBan: 15, moTa: "Bình máu hồi dần 5 HP mỗi giây trong 10 giây." },
+  { id: "DUONG_HUYET_7", maDo: "DUONG_HUYET_7", tenDo: "Dưỡng Huyết Bình Vừa", name: "Dưỡng Huyết Bình Vừa", icon: "💧", loai: "POTION", type: "POTION", shopCategory: "ALCHEMY", regenHpPerSec: 7, regenDurationSec: 10, giaMua: 45, giaBan: 22, moTa: "Bình máu hồi dần 7 HP mỗi giây trong 10 giây." },
+  { id: "DUONG_HUYET_12", maDo: "DUONG_HUYET_12", tenDo: "Dưỡng Huyết Bình Lớn", name: "Dưỡng Huyết Bình Lớn", icon: "💧", loai: "POTION", type: "POTION", shopCategory: "ALCHEMY", regenHpPerSec: 12, regenDurationSec: 10, giaMua: 80, giaBan: 40, moTa: "Bình máu hồi dần 12 HP mỗi giây trong 10 giây." },
+  { id: "DUONG_HUYET_20", maDo: "DUONG_HUYET_20", tenDo: "Dưỡng Huyết Bình Đặc Chế", name: "Dưỡng Huyết Bình Đặc Chế", icon: "💧", loai: "POTION", type: "POTION", shopCategory: "ALCHEMY", regenHpPerSec: 20, regenDurationSec: 10, giaMua: 140, giaBan: 70, moTa: "Bình máu hồi dần 20 HP mỗi giây trong 10 giây." },
   { id: "POTION_TIEU_HOAN", maDo: "POTION_TIEU_HOAN", tenDo: "Tiểu Hoàn Đan", name: "Tiểu Hoàn Đan", icon: "💊", loai: "POTION", type: "POTION", shopCategory: "ALCHEMY", quality: "HA_PHAM", qualityLabel: "Hạ phẩm", healHp: 120, giaMua: 25, giaBan: 12, moTa: "Đan dược sơ cấp hồi phục nhanh 120 điểm Khí Huyết (HP)." },
   { id: "POTION_LINH_HOAN_TRUNG", maDo: "POTION_LINH_HOAN_TRUNG", tenDo: "Trung Hoàn Đan", name: "Trung Hoàn Đan", icon: "💠", loai: "POTION", type: "POTION", shopCategory: "ALCHEMY", quality: "TRUNG_PHAM", qualityLabel: "Trung phẩm", healHp: 240, healMp: 80, giaMua: 0, giaBan: 45, moTa: "Linh đan trung phẩm luyện thành, tức khắc hồi 240 HP và 80 MP." },
   { id: "POTION_TU_KHI", maDo: "POTION_TU_KHI", tenDo: "Tụ Khí Đan", name: "Tụ Khí Đan", icon: "🧪", loai: "POTION", type: "POTION", shopCategory: "ALCHEMY", quality: "HA_PHAM", qualityLabel: "Hạ phẩm", healMp: 70, giaMua: 30, giaBan: 15, moTa: "Đan dược ngưng tụ linh khí, hồi phục 70 điểm Pháp Lực (MP)." },
@@ -618,7 +686,7 @@ const skillCatalog = [...commonSkills, ...rangedSkills, ...balancedSkills, ...pa
 );
 
 const monsterDefs = [
-  { id: "MOC_NHAN", code: "MOC_NHAN", name: "Mộc Nhân Thung", icon: "🪵", img: "./assets/monsters/doc_thao_sheet.png", animation: { kind: "grid", cols: 4, rows: 4, width: 16, height: 16 }, type: "NORMAL", level: 1, linhCan: "MOC", nguHanh: ["MOC"], color: "#b3895d", hp: 60, maxHp: 60, mp: 20, maxMp: 20, atk: 2, def: 1, speed: 0.6, spawnX: 315, spawnY: 215, lootTableId: "MOC_NHAN_LOOT" },
+  { id: "MOC_NHAN", code: "MOC_NHAN", name: "Mộc Nhân Thung", icon: "🪵", img: "./assets/monsters/doc_thao_sheet.png", animation: { kind: "grid", cols: 4, rows: 4, width: 16, height: 16 }, type: "NORMAL", level: 1, linhCan: "MOC", nguHanh: ["MOC"], color: "#b3895d", hp: 60, maxHp: 60, mp: 20, maxMp: 20, atk: 2, def: 1, speed: 0.6, spawnX: 150, spawnY: 108, lootTableId: "MOC_NHAN_LOOT" },
   { id: "HOANG_SOI", code: "HOANG_SOI", name: "Hoang Sói", icon: "🐺", img: "./assets/monsters/hoang_soi_sheet.png", animation: { kind: "grid", cols: 4, rows: 4, width: 16, height: 16 }, type: "NORMAL", level: 1, linhCan: "KIM", nguHanh: ["KIM"], color: "#8855cc", hp: 90, maxHp: 90, mp: 24, maxMp: 24, atk: 9, def: 2, speed: 1.25, spawnX: 80, spawnY: 200, lootTableId: "SOI_LOOT" },
   { id: "THO_HEO", code: "THO_HEO", name: "Thổ Heo Rừng", icon: "🐗", img: "./assets/monsters/tho_heo_sheet.png", animation: { kind: "grid", cols: 4, rows: 4, width: 19, height: 17 }, type: "NORMAL", level: 2, linhCan: "THO", nguHanh: ["THO"], color: "#996633", hp: 120, maxHp: 120, mp: 28, maxMp: 28, atk: 12, def: 4, speed: 1.05, spawnX: 340, spawnY: 280, lootTableId: "HEO_LOOT" },
   { id: "DOC_THAO", code: "DOC_THAO", name: "Độc Thảo Yêu", icon: "🌱", img: "./assets/monsters/doc_thao_sheet.png", animation: { kind: "grid", cols: 4, rows: 4, width: 18, height: 21 }, type: "ELITE", level: 3, linhCan: "MOC", nguHanh: ["MOC"], color: "#33aa66", hp: 180, maxHp: 180, mp: 45, maxMp: 45, atk: 16, def: 6, speed: 0.85, spawnX: 500, spawnY: 110, lootTableId: "THAO_LOOT" },
@@ -986,7 +1054,7 @@ const supportAlchemyRecipes = [
 const alchemyRecipes = [...phiThangRecipes, ...scaledBreakthroughRecipes, ...supportAlchemyRecipes];
 
 const monsterSpawns = [
-  { packId: "PACK_MOC_NHAN", templateId: "MOC_NHAN", centerX: 315, centerY: 215, count: 2, radius: 10, aggroRange: 24, leashDistance: 35, chaseDurationMs: 4000 },
+  { packId: "PACK_MOC_NHAN", templateId: "MOC_NHAN", centerX: 150, centerY: 108, count: 2, radius: 8, aggroRange: 24, leashDistance: 35, chaseDurationMs: 4000 },
   { packId: "PACK_HOANG_SOI", templateId: "HOANG_SOI", centerX: 80, centerY: 200, count: 5, radius: 18, aggroRange: 38, leashDistance: 80, chaseDurationMs: 8000 },
   { packId: "PACK_THO_HEO", templateId: "THO_HEO", centerX: 340, centerY: 280, count: 5, radius: 28, aggroRange: 40, leashDistance: 84, chaseDurationMs: 8500 },
   { packId: "PACK_DOC_THAO", templateId: "DOC_THAO", centerX: 500, centerY: 110, count: 4, radius: 22, aggroRange: 42, leashDistance: 88, chaseDurationMs: 9000 },
@@ -994,7 +1062,7 @@ const monsterSpawns = [
   { packId: "PACK_HUYET_NGUYET_LANG", templateId: "HUYET_NGUYET_LANG", centerX: 535, centerY: 330, count: 1, radius: 4, aggroRange: 48, leashDistance: 110, chaseDurationMs: 12000 },
 ];
 
-const cityTerrain = makeTerrain("thanh_van_tran");
+const cityTerrain = makeCompactCity();
 const plainTerrain = makeTerrain("binh_nguyen");
 const valleyTerrain = makeTerrain("thanh_van_son_coc");
 const forestTerrain = makeTerrain("thanh_van_ngoai_vuc");
@@ -1002,12 +1070,12 @@ const mountainTerrain = makeTerrain("bach_van_son");
 
 const worlds = [
   {
-    id: "thanh_van_tran", code: "thanh_van_tran", tenMap: "Thanh Vân Trấn", type: "CITY", biome: "CITY", version: 3, w: TILE_W, h: TILE_H, isDefault: true, spawnX: 300, spawnY: 200,
+    id: "thanh_van_tran", code: "thanh_van_tran", tenMap: "Thanh Vân Trấn", type: "CITY", biome: "CITY", version: 4, w: CITY_W, h: CITY_H, isDefault: true, spawnX: CITY_SPAWN.x, spawnY: CITY_SPAWN.y,
     jsonMap: cityTerrain.collision,
     layers: { ground: cityTerrain.ground, objects: cityTerrain.objects, elevation: cityTerrain.elevation },
     portals: [
-      { id: "portal_binh_nguyen", x: 590, y: 200, toMap: "binh_nguyen", denMap: "binh_nguyen", toX: 36, toY: 200, tenMapDen: "Bình Nguyên Hoang Dã" },
-      { id: "portal_son_coc", x: 300, y: 15, toMap: "thanh_van_son_coc", denMap: "thanh_van_son_coc", toX: 300, toY: 375, tenMapDen: "Sơn Cốc Thanh Vân", requiredQuestId: "novice-06-forest-herbs", lockedMessage: "Hãy hoàn thành hành trình hái linh thảo ở Rừng Rậm trước." },
+      { id: "portal_binh_nguyen", x: 194, y: 70, toMap: "binh_nguyen", denMap: "binh_nguyen", toX: 36, toY: 200, tenMapDen: "Bình Nguyên Hoang Dã" },
+      { id: "portal_son_coc", x: 100, y: 6, toMap: "thanh_van_son_coc", denMap: "thanh_van_son_coc", toX: 300, toY: 375, tenMapDen: "Sơn Cốc Thanh Vân", requiredQuestId: "novice-06-forest-herbs", lockedMessage: "Hãy hoàn thành hành trình hái linh thảo ở Rừng Rậm trước." },
     ],
     monsters: [
       { id: "MOC_NHAN", code: "MOC_NHAN", name: "Mộc Nhân Thung", icon: "🪵", img: "./assets/monsters/doc_thao_sheet.png", animation: { kind: "grid", cols: 4, rows: 4, width: 16, height: 16 }, type: "NORMAL", level: 1, nguHanh: ["MOC"], color: "#b3895d", hp: 60, maxHp: 60, atk: 2, def: 1, speed: 0.6, spawnX: 315, spawnY: 215, lootTableId: "MOC_NHAN_LOOT" }
@@ -1016,11 +1084,11 @@ const worlds = [
       { packId: "PACK_MOC_NHAN", templateId: "MOC_NHAN", centerX: 315, centerY: 215, count: 2, radius: 10, aggroRange: 24, leashDistance: 35, chaseDurationMs: 4000 }
     ],
     npcs: [
-      { id: "npc_truong_thon", name: "Trưởng Thôn Lý Huyền", type: "dialog", role: "elder", x: 275, y: 190, color: "#f39c12", dialog: "Chào mừng đạo hữu đến Thanh Vân Trấn! Đạo đồ gian nan, nghịch thiên nhi hành. Hãy rèn luyện từ Mộc Nhân Thung cạnh đây rồi ra Bình Nguyên trừ yêu thú!" },
-      { id: "npc_tho_ren", name: "Thợ Rèn Thiết Trảm", type: "shop", role: "blacksmith", shopCategory: "EQUIPMENT", x: 285, y: 220, color: "#e74c3c", dialog: "Lão phu là Thiết Trảm, thợ rèn đệ nhất trấn! Ta có đủ kiếm gỗ, đao sắt, nón trúc, giáp da sơ cấp cho người mới nhập môn. Đao kiếm sắc bén thì trừ yêu mới vững tâm!" },
-      { id: "npc_duoc_su", name: "Dược Sư Bạch Hạc", type: "shop", role: "alchemist", shopCategory: "ALCHEMY", x: 325, y: 220, color: "#2ecc71", dialog: "Lão hủ Bạch Hạc chuyên luyện đan trị thương và đan phá cảnh. Ta bán Tiểu Hoàn Đan, Tụ Khí Đan cùng thảo dược luyện đan, và có Lò Luyện Đan cho đạo hữu trổ tài!" },
-      { id: "npc_thuong_nhan", name: "Thương Nhân Tiền Vạn Hưng", type: "shop", role: "merchant", shopCategory: "ALL", x: 345, y: 190, color: "#3498db", dialog: "Bản tiệm Vạn Hưng thu mua mọi chiến lợi phẩm: Nanh sói, da thú, quặng sắt, linh thạch... Cần mua linh thạch tu luyện cứ tìm ta!" },
-      { id: "npc_giao_dau", name: "Giáo Đầu Tần Chấn", type: "dialog", role: "instructor", x: 300, y: 175, color: "#9b59b6", dialog: "Muốn đặt chân lên con đường tu tiên, căn cơ phải vững! Đạo hữu nhớ kiểm tra bảng Tu Vi (phím C), khi đột phá cảnh giới sẽ nhận được điểm tiềm năng để tăng cường thực lực!" },
+      { id: "npc_truong_thon", name: "Trưởng Thôn Lý Huyền", type: "dialog", role: "elder", x: cityHouseNpcPosition("npc_truong_thon").x, y: cityHouseNpcPosition("npc_truong_thon").y, color: "#f39c12", dialog: "Chào mừng đạo hữu đến Thanh Vân Trấn! Đạo đồ gian nan, nghịch thiên nhi hành. Hãy rèn luyện từ Mộc Nhân Thung cạnh đây rồi ra Bình Nguyên trừ yêu thú!" },
+      { id: "npc_tho_ren", name: "Thợ Rèn Thiết Trảm", type: "shop", role: "blacksmith", shopCategory: "EQUIPMENT", x: cityHouseNpcPosition("npc_tho_ren").x, y: cityHouseNpcPosition("npc_tho_ren").y, color: "#e74c3c", dialog: "Lão phu là Thiết Trảm, thợ rèn đệ nhất trấn! Ta có đủ kiếm gỗ, đao sắt, nón trúc, giáp da sơ cấp cho người mới nhập môn. Đao kiếm sắc bén thì trừ yêu mới vững tâm!" },
+      { id: "npc_duoc_su", name: "Dược Sư Bạch Hạc", type: "shop", role: "alchemist", shopCategory: "ALCHEMY", x: cityHouseNpcPosition("npc_duoc_su").x, y: cityHouseNpcPosition("npc_duoc_su").y, color: "#2ecc71", dialog: "Lão hủ Bạch Hạc chuyên luyện đan trị thương và đan phá cảnh. Ta bán Tiểu Hoàn Đan, Tụ Khí Đan cùng thảo dược luyện đan, và có Lò Luyện Đan cho đạo hữu trổ tài!" },
+      { id: "npc_thuong_nhan", name: "Thương Nhân Tiền Vạn Hưng", type: "shop", role: "merchant", shopCategory: "ALL", x: cityHouseNpcPosition("npc_thuong_nhan").x, y: cityHouseNpcPosition("npc_thuong_nhan").y, color: "#3498db", dialog: "Bản tiệm Vạn Hưng thu mua mọi chiến lợi phẩm: Nanh sói, da thú, quặng sắt, linh thạch... Linh thạch thì ta chỉ thu chứ không bán, muốn có phải tự săn quái và boss!" },
+      { id: "npc_giao_dau", name: "Giáo Đầu Tần Chấn", type: "dialog", role: "instructor", x: cityHouseNpcPosition("npc_giao_dau").x, y: cityHouseNpcPosition("npc_giao_dau").y, color: "#9b59b6", dialog: "Muốn đặt chân lên con đường tu tiên, căn cơ phải vững! Đạo hữu nhớ kiểm tra bảng Tu Vi (phím C), khi đột phá cảnh giới sẽ nhận được điểm tiềm năng để tăng cường thực lực!" },
     ],
   },
   {
@@ -1028,7 +1096,7 @@ const worlds = [
     jsonMap: plainTerrain.collision,
     layers: { ground: plainTerrain.ground, objects: plainTerrain.objects, elevation: plainTerrain.elevation },
     portals: [
-      { id: "portal_thanh_van", x: 12, y: 200, toMap: "thanh_van_tran", denMap: "thanh_van_tran", toX: 565, toY: 200, tenMapDen: "Thanh Vân Trấn" },
+      { id: "portal_thanh_van", x: 12, y: 200, toMap: "thanh_van_tran", denMap: "thanh_van_tran", toX: 172, toY: 70, tenMapDen: "Thanh Vân Trấn" },
       { id: "portal_son_coc", x: 590, y: 200, toMap: "thanh_van_son_coc", denMap: "thanh_van_son_coc", toX: 36, toY: 200, tenMapDen: "Sơn Cốc Thanh Vân", requiredQuestId: "novice-06-forest-herbs", lockedMessage: "Hãy hoàn thành hành trình hái linh thảo ở Rừng Rậm trước." },
       { id: "portal_rung_ram", x: 300, y: 200, toMap: "thanh_van_ngoai_vuc", denMap: "thanh_van_ngoai_vuc", toX: 300, toY: 200, tenMapDen: "Rừng Rậm Thanh Vân" },
     ],
@@ -1061,7 +1129,7 @@ const worlds = [
     jsonMap: valleyTerrain.collision,
     layers: { ground: valleyTerrain.ground, objects: valleyTerrain.objects, elevation: valleyTerrain.elevation },
     portals: [
-      { id: "portal_ve_thanh_van", x: 300, y: 388, toMap: "thanh_van_tran", denMap: "thanh_van_tran", toX: 300, toY: 35, tenMapDen: "Thanh Vân Trấn" },
+      { id: "portal_ve_thanh_van", x: 300, y: 388, toMap: "thanh_van_tran", denMap: "thanh_van_tran", toX: 100, toY: 24, tenMapDen: "Thanh Vân Trấn" },
       { id: "portal_ve_binh_nguyen", x: 12, y: 200, toMap: "binh_nguyen", denMap: "binh_nguyen", toX: 565, toY: 200, tenMapDen: "Bình Nguyên Hoang Dã" },
       { id: "portal_ve_rung_ram", x: 36, y: 200, toMap: "thanh_van_ngoai_vuc", denMap: "thanh_van_ngoai_vuc", toX: 565, toY: 200, tenMapDen: "Rừng Rậm Thanh Vân" },
       { id: "portal_bach_van_son", x: 590, y: 200, toMap: "bach_van_son", denMap: "bach_van_son", toX: 36, toY: 200, tenMapDen: "Bạch Vân Sơn", requiredQuestId: "novice-12-gate-boss", lockedMessage: "Cửa ải chưa mở. Hãy đánh bại Trấn Quan Tân Thủ trước." },
@@ -1093,5 +1161,8 @@ const worlds = [
     npcs: [],
   },
 ];
+
+// Chính sách cửa hàng (Linh Thạch không bán, vũ khí xịn chỉ có từ boss): xem shop-policy.js.
+require("./shop-policy").applyShopPolicy(items, { tier1: lootTables.BOSS_TAN_THU_LOOT, tier2: lootTables.HUYET_LANG_LOOT });
 
 module.exports = { realms, roots, items, skills: skillCatalog, commonSkills, passiveSkills, monsterDefs, lootTables, monsterSpawns, worlds, alchemyRecipes, pillQualityTiers };

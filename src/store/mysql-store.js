@@ -1265,8 +1265,9 @@ function createMysqlStore(config) {
           const effective = await resolveEffectiveVitalsForPlayer(connection, next);
           next.hp = Math.min(effective.maxHp, next.hp + effect.healHp);
           next.mp = Math.min(effective.maxMp, next.mp + effect.healMp);
-          result = { type: 'item_used', itemId: itemCode, hp: next.hp - hpBefore, mp: next.mp - mpBefore, stat };
-          if (result.hp === 0 && result.mp === 0 && !result.stat) throw new DomainError('ITEM_HAS_NO_EFFECT', 'Vật phẩm hiện không có hiệu quả', 409);
+          const regen = effect.regenHpPerSec > 0 ? { perSec: effect.regenHpPerSec, durationSec: effect.regenDurationSec } : null;
+          result = { type: 'item_used', itemId: itemCode, hp: next.hp - hpBefore, mp: next.mp - mpBefore, stat, ...(regen ? { regen } : {}) };
+          if (result.hp === 0 && result.mp === 0 && !result.stat && !regen) throw new DomainError('ITEM_HAS_NO_EFFECT', 'Vật phẩm hiện không có hiệu quả', 409);
         } else {
           throw new DomainError('ITEM_USE_NOT_SUPPORTED', 'Vật phẩm này chưa hỗ trợ sử dụng', 409);
         }

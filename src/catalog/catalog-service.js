@@ -3,6 +3,7 @@ const { createProfessionSkills } = require('../data/profession-skills');
 const { BALANCE, deriveStats, resolvePassiveModifiers, effectiveMaxVitals, describeEquipment, combatPower } = require('../data/balance');
 const { autoCommonSkillCode, rootLoadout, rootPassiveCodes } = require('../skills/skill-loadout');
 
+const { applyShopPolicy } = require('../data/shop-policy');
 const { SKILL_BOOK_CODE, SKILL_UPGRADE_CHANCES, cultivationUpgradeCost, resolveSkillLevel } = require('../skills/skill-progression');
 
 const clone = (value) => structuredClone(value);
@@ -30,9 +31,9 @@ const weaponProfiles = {
   mace: { style: 'mace', range: 26, damageType: 'PHYS', cooldownMs: 880, damageMultiplier: 1.2 },
   hammer: { style: 'hammer', range: 24, damageType: 'PHYS', cooldownMs: 1050, damageMultiplier: 1.4 },
   spear: { style: 'spear', range: 36, damageType: 'PHYS', scalingStat: 'str', cooldownMs: 760, damageMultiplier: 1.05 },
-  staff: { style: 'staff', range: 104, damageType: 'MAGIC', scalingStat: 'ene', cooldownMs: 920, damageMultiplier: 1 },
-  bow: { style: 'bow', range: 120, damageType: 'PHYS', scalingStat: 'agi', cooldownMs: 880, damageMultiplier: 1 },
-  crossbow: { style: 'crossbow', range: 115, damageType: 'PHYS', scalingStat: 'str', cooldownMs: 1150, damageMultiplier: 1.3 },
+  staff: { style: 'staff', range: 39, damageType: 'MAGIC', scalingStat: 'ene', cooldownMs: 920, damageMultiplier: 1 },
+  bow: { style: 'bow', range: 45, damageType: 'PHYS', scalingStat: 'agi', cooldownMs: 880, damageMultiplier: 1 },
+  crossbow: { style: 'crossbow', range: 44, damageType: 'PHYS', scalingStat: 'str', cooldownMs: 1150, damageMultiplier: 1.3 },
   melee: { style: 'melee', range: 26, damageType: 'PHYS' },
 };
 
@@ -73,6 +74,8 @@ function createCatalogService() {
     getRealmByCode: (code) => clone(seed.realms.find((realm) => realm.code === code) || null),
     listRoots: () => clone(seed.roots),
     getRootByCode: (code) => clone(seed.roots.find((root) => root.id === code || root.maLinhCan === code) || null),
+    // Áp lại chính sách shop sau khi nạp dữ liệu admin từ DB (bản ghi cũ trong DB có thể còn giá mua).
+    enforceShopPolicy: () => applyShopPolicy(items, { tier1: lootTables.get('BOSS_TAN_THU_LOOT'), tier2: lootTables.get('HUYET_LANG_LOOT') }),
     listItems: () => items.map(describeItem),
     listPremiumItems: () => items.filter((item) => String(item.currency || 'XU').toUpperCase() === 'LINH_THACH').map(describeItem),
     getItemByCode: (code) => describeItem(items.find((item) => item.id === code || item.maDo === code) || null),

@@ -16,20 +16,21 @@ const KITS = {
   MELEE: {
     basic: ['NGU_HANH_MELEE', 'Ngũ Hành Kiếm', '⚔️', 3, 'slash', './assets/skills/bank-v1/ngu_hanh_kich.png'],
     skills: [
-      ['CB_LIET_NGUYET', 'Liệt Nguyệt Trảm', '🌙', 1, 1.15, 3, 2, 6, 4, { vfxForm: 'crescent', img: './assets/skills/dao-liet-nguyet.svg', moTa: 'Chém vòng cung, quét các mục tiêu quanh đích.' }],
-      ['CB_BACH_BO', 'Bách Bộ Thương', '🔱', 1, 1.3, 5, 0, 6, 4, { vfxForm: 'piercing-thrust', img: './assets/skills/thuong-bach-bo.svg', moTa: 'Đâm thẳng từ xa, sát thương đơn mục tiêu cao.' }],
+      ['CB_LIET_NGUYET', 'Liệt Nguyệt Trảm', '🌙', 1, 1.15, 3, 2, 6, 4, { vfxForm: 'crescent', img: './assets/skills/bank-v1/van_kim_tram.png', moTa: 'Chém vòng cung, quét các mục tiêu quanh đích.' }],
+      ['CB_BACH_BO', 'Bách Bộ Thương', '🔱', 1, 1.3, 5, 0, 6, 4, { vfxForm: 'piercing-thrust', img: './assets/skills/bank-v1/phong_nhan.png', moTa: 'Đâm thẳng từ xa, sát thương đơn mục tiêu cao.' }],
       ['CB_THIET_HO', 'Thiết Hộ Thể', '🛡️', 2, 0, 1, 0, 10, 14, { img: './assets/skills/bank-v1/thiet_ho.png', effect: 'shield', effectVal: 15, thoiGianBuff: 8, moTa: 'Tạo khiên hấp thụ 15% sinh lực tối đa trong 8 giây.' }],
-      ['CB_PHA_GIAP', 'Phá Giáp Kích', '🗡️', 3, 1.35, 3, 0, 10, 8, { vfxForm: 'shatter', img: './assets/skills/chuy-thiet-cot.svg', effect: 'armor_break', effectVal: 1, thoiGianBuff: 3, moTa: 'Đập vỡ giáp, mục tiêu giảm phòng thủ 3 giây.' }],
+      ['CB_PHA_GIAP', 'Phá Giáp Kích', '🗡️', 3, 1.35, 3, 0, 10, 8, { vfxForm: 'shatter', img: './assets/skills/bank-v1/pha_giap.png', effect: 'armor_break', effectVal: 1, thoiGianBuff: 3, moTa: 'Đập vỡ giáp, mục tiêu giảm phòng thủ 3 giây.' }],
       ['CB_CHIEN_Y', 'Chiến Ý Bộc Phát', '🔥', 4, 0, 1, 0, 12, 18, { img: './assets/skills/bank-v1/kim_cuong_chien_y.png', effect: 'buff_atk', effectVal: 25, thoiGianBuff: 6, moTa: 'Tăng 25% công kích trong 6 giây.' }],
-      ['CB_VAN_KIEM', 'Vạn Kiếm Quy Tông', '🗡️', 5, 1.8, 4, 3, 18, 16, { vfxForm: 'mountain-slam', img: './assets/skills/bua-son-tach.svg', moTa: 'Tuyệt kỹ: vạn kiếm giáng xuống vùng rộng.' }],
+      ['CB_VAN_KIEM', 'Vạn Kiếm Quy Tông', '🗡️', 5, 1.8, 4, 3, 18, 16, { vfxForm: 'mountain-slam', img: './assets/skills/bank-v1/bach_kiem_tran.png', moTa: 'Tuyệt kỹ: vạn kiếm giáng xuống vùng rộng.' }],
+      ['CB_LUOT_BO', 'Lướt Bộ Áp Sát', '💨', 2, 0, 1, 0, 8, 14, { img: './assets/skills/bank-v1/luu_van_khinh_bo.png', effect: 'buff_spd', effectVal: 60, thoiGianBuff: 4, moTa: 'Lướt nhanh, tăng 60% tốc độ di chuyển trong 4 giây để áp sát đối thủ.' }],
     ],
   },
   ARCHER: {
     basic: ['NGU_HANH_ARCHER', 'Ngũ Hành Khí Tiễn', '🏹', 10, 'arrow', './assets/skills/bank-v1/kim_tien_lien_xa.png'],
     skills: [
-      ['CT_LIEN_CHAU', 'Liên Châu Tiễn', '🏹', 1, 1.15, 10, 0, 6, 4, { vfxForm: 'arrow-volley', img: './assets/skills/cung-lien-chau.svg', moTa: 'Bắn liên tiếp nhiều mũi tên vào mục tiêu.' }],
-      ['CT_XUYEN_PHONG', 'Xuyên Phong Tiễn', '🎯', 1, 1.3, 14, 0, 6, 5, { vfxForm: 'arrow', vfxByRoot: true, img: './assets/skills/xuyen_phong_tien.svg', moTa: 'Mũi tên tầm xa, đổi dạng theo linh căn.' }],
-      ['CT_PHA_GIAP', 'Phá Giáp Tiễn', '🎯', 2, 1.25, 12, 0, 10, 8, { vfxForm: 'crossbow-bolt', img: './assets/skills/no-pha-giap.svg', effect: 'armor_break', effectVal: 1, thoiGianBuff: 3, moTa: 'Tên xuyên giáp, mục tiêu giảm phòng thủ 3 giây.' }],
+      ['CT_LIEN_CHAU', 'Liên Châu Tiễn', '🏹', 1, 1.15, 10, 0, 6, 4, { vfxForm: 'arrow-volley', img: './assets/skills/bank-v1/thien_nhan_pha_khong.png', moTa: 'Bắn liên tiếp nhiều mũi tên vào mục tiêu.' }],
+      ['CT_XUYEN_PHONG', 'Xuyên Phong Tiễn', '🎯', 1, 1.3, 14, 0, 6, 5, { vfxForm: 'arrow', vfxByRoot: true, img: './assets/skills/bank-v1/phong_lieu.png', moTa: 'Mũi tên tầm xa, đổi dạng theo linh căn.' }],
+      ['CT_PHA_GIAP', 'Phá Giáp Tiễn', '🎯', 2, 1.25, 12, 0, 10, 8, { vfxForm: 'crossbow-bolt', img: './assets/skills/bank-v1/tho_giap.png', effect: 'armor_break', effectVal: 1, thoiGianBuff: 3, moTa: 'Tên xuyên giáp, mục tiêu giảm phòng thủ 3 giây.' }],
       ['CT_PHONG_HANH', 'Phong Hành Bộ', '💨', 3, 0, 1, 0, 10, 16, { img: './assets/skills/bank-v1/phong_bo.png', effect: 'buff_spd', effectVal: 25, thoiGianBuff: 6, moTa: 'Tăng 25% tốc độ di chuyển trong 6 giây để giữ khoảng cách.' }],
       ['CT_TAN_HOA', 'Tán Hoa Tiễn', '🌸', 4, 1.2, 10, 2, 12, 10, { vfxForm: 'arrow-volley', img: './assets/skills/bank-v1/bach_hoa_lao.png', moTa: 'Mưa tên tỏa ra quanh mục tiêu.' }],
       ['CT_THIEN_TIEN', 'Thiên Tiễn Vũ', '☄️', 5, 1.7, 12, 3, 18, 16, { vfxForm: 'arrow-volley', img: './assets/skills/bank-v1/hoa_vu_luu_tinh.png', moTa: 'Tuyệt kỹ: trận mưa tên phủ vùng rộng.' }],
@@ -38,7 +39,7 @@ const KITS = {
   MAGE: {
     basic: ['NGU_HANH_MAGE', 'Ngũ Hành Khí', '🔮', 9, 'fireball', './assets/skills/bank-v1/thanh_tam.png'],
     skills: [
-      ['PS_LINH_QUANG', 'Linh Quang Đạn', '🔮', 1, 1.2, 9, 0, 6, 4, { vfxForm: 'fireball', img: './assets/skills/linh_quang_dan.svg', moTa: 'Phóng linh đạn vào mục tiêu.' }],
+      ['PS_LINH_QUANG', 'Linh Quang Đạn', '🔮', 1, 1.2, 9, 0, 6, 4, { vfxForm: 'fireball', img: './assets/skills/bank-v1/xich_diem_chi.png', moTa: 'Phóng linh đạn vào mục tiêu.' }],
       ['PS_LINH_BAO', 'Linh Bạo', '💥', 1, 1.1, 8, 2, 8, 5, { vfxForm: 'starburst', img: './assets/skills/bank-v1/hoa_cau.png', moTa: 'Nổ linh khí quanh mục tiêu.' }],
       ['PS_KET_GIOI', 'Kết Giới', '🔰', 2, 0, 1, 0, 12, 16, { img: './assets/skills/bank-v1/u_hon_ket_gioi.png', effect: 'shield', effectVal: 20, thoiGianBuff: 8, moTa: 'Dựng kết giới hấp thụ 20% sinh lực tối đa trong 8 giây.' }],
       ['PS_TU_KHI', 'Tụ Khí Hồi Nguyên', '🌀', 3, 0, 1, 0, 0, 20, { img: './assets/skills/bank-v1/cam_lo_hoi_sinh.png', effect: 'restore_mp', effectVal: 30, moTa: 'Hồi 30 linh lực.' }],

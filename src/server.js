@@ -73,6 +73,7 @@ async function createApp() {
   for (const record of alchemyRecipeOverrides) catalog.applyAdminRecord('alchemyRecipes', record.id, record);
   for (const record of lootTableOverrides) catalog.applyAdminRecord('lootTables', record.id, record);
   for (const [skillCode, profile] of Object.entries(vfxProfiles)) catalog.setSkillVfxProfile(skillCode, profile);
+  catalog.enforceShopPolicy();
   store.bindCatalog?.({
     get items() { return catalog.listItems(); },
     get skills() { return catalog.listSkills(); },
@@ -205,6 +206,7 @@ async function createApp() {
 
   let gameplay = null;
   const onPlayerChanged = (userId) => gameplay?.playerChanged?.(userId);
+  const onItemRegen = (userId, regen) => gameplay?.applyItemRegen?.(userId, regen);
   const enhance = createEnhanceService({
     store,
     catalog,
@@ -215,7 +217,7 @@ async function createApp() {
   app.use('/api', createAuthRouter(auth, config, { rateLimitRedis }));
   app.use('/api', createCatalogRouter({ auth, catalog, players, world }));
   app.use('/api', createShopRouter({ auth, shop, rateLimitRedis, onPlayerChanged }));
-  app.use('/api', createInventoryRouter({ auth, inventory, onPlayerChanged }));
+  app.use('/api', createInventoryRouter({ auth, inventory, onPlayerChanged, onItemRegen }));
   app.use('/api', createCultivationRouter({ auth, cultivation, rateLimitRedis, onPlayerChanged }));
   app.use('/api', createAlchemyRouter({ auth, alchemy, rateLimitRedis, onPlayerChanged }));
   app.use('/api', createEnhanceRouter({ auth, enhance, rateLimitRedis, onPlayerChanged }));

@@ -78,7 +78,9 @@ test('catalog enforces 4 quality tiers across 12 realms, <= 70% craft cap, mater
   assert.equal(resolveBreakthroughPillRate(catalog.getItemByCode('DAN_PHI_THANG_CUC')), 1.0);
 
   // Materials available in monster drops & Xu shop
-  const shopMaterials = ['STONE_LINH_NHO', 'MAT_THAO_DUOC', 'MAT_LINH_CHI'];
+  // Linh Thạch Nhỏ không bán ở shop (chỉ rơi từ quái/boss); thảo dược vẫn mua bằng Xu.
+  assert.equal(catalog.getItemByCode('STONE_LINH_NHO').giaMua, 0, 'Linh Thạch Nhỏ must not be buyable');
+  const shopMaterials = ['MAT_THAO_DUOC', 'MAT_LINH_CHI'];
   for (const code of shopMaterials) {
     const item = catalog.getItemByCode(code);
     assert.ok(item && item.giaMua > 0 && (item.currency || 'XU') === 'XU', `Expected shop item ${code}`);

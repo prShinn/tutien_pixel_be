@@ -32,8 +32,21 @@ function isUpgradeableSkill(skill) {
   return Boolean(skill) && skill.linhCan !== 'COMMON' && String(skill.category || 'ACTIVE').toUpperCase() !== 'PASSIVE';
 }
 
+// Hồi chiêu gốc của mọi kỹ năng chủ động được nhân hệ số này; nâng tầng sẽ giảm dần.
+const COOLDOWN_SCALE = 1.5;
+const COOLDOWN_REDUCTION_PER_LEVEL = 0.04;
+
+function scaledCooldown(cooldown, level = 1) {
+  return Number((cooldown * COOLDOWN_SCALE * (1 - (level - 1) * COOLDOWN_REDUCTION_PER_LEVEL)).toFixed(2));
+}
+
 function resolveSkillLevel(skill, skillLevels) {
-  if (!isUpgradeableSkill(skill)) return skill;
+  if (!isUpgradeableSkill(skill)) {
+    const base = Number(skill?.hoiChieu || 0);
+    return base > 0 && String(skill.category || 'ACTIVE').toUpperCase() !== 'PASSIVE'
+      ? { ...skill, hoiChieu: scaledCooldown(base) }
+      : skill;
+  }
   const level = skillLevels?.[skill.code] ?? 1;
   const thunderSword = skill.code === THIEN_KIEM_NGU_LOI_QUYET.code;
   const evolved = thunderSword && level === MAX_SKILL_LEVEL;
@@ -44,7 +57,7 @@ function resolveSkillLevel(skill, skillLevels) {
     level,
     maxLevel: MAX_SKILL_LEVEL,
     satThuong: thunderSword ? damage + DAMAGE_BONUS_BY_LEVEL[level - 1] : damage * (1 + (level - 1) * 0.08),
-    ...(damage === 0 && cooldown > 0 ? { hoiChieu: Number((cooldown * (1 - (level - 1) * 0.04)).toFixed(2)) } : {}),
+    ...(cooldown > 0 ? { hoiChieu: scaledCooldown(cooldown, level) } : {}),
     ...(thunderSword ? { dienRong: evolved ? 4 : 0 } : {}),
     ...(evolved ? {
       name: 'Thần Lôi Ngự Kiếm Quyết',

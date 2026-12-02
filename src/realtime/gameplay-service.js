@@ -14,10 +14,31 @@ const BASIC_ATTACK_RANGE = 26;
 const SKILL_RANGE_SCALE = 6;
 const RANGED_WEAPON_STYLES = new Set(['staff', 'bow', 'crossbow']);
 
-// Cầm vũ khí tầm xa: kỹ năng tấn công bắn xa ít nhất bằng đòn thường. Phải khớp Combat.skillRange ở FE.
+// Tầm đánh theo NGHỀ (đơn vị thế giới). Phải khớp PROFESSION_RANGE ở FE (Combat).
+//   basic: tầm đòn đánh thường; skill: tầm kỹ năng nội suy theo `range` của từng kỹ năng trong khoảng [lo..hi] → [min..max].
+const PROFESSION_RANGE = Object.freeze({
+  MELEE: { basic: 20, skill: { lo: 3, hi: 5, min: 35, max: 40 } },
+  ARCHER: { basic: 65, skill: { lo: 10, hi: 14, min: 84.5, max: 104 } },
+  MAGE: { basic: 71.5, skill: { lo: 8, hi: 10, min: 104, max: 117 } },
+});
+// Dung sai độ trễ mạng: vị trí quái/người chơi trên BE có thể lệch vài ô so với hình ảnh client.
+const RANGE_LATENCY_SLACK = 8;
+function basicAttackRange(session, basicAttack) {
+  const prof = PROFESSION_RANGE[session.profession];
+  return prof ? prof.basic : (basicAttack?.range ?? BASIC_ATTACK_RANGE);
+}
 function skillRange(session, skill) {
-  const base = Math.max(1, Number(skill.range || 5)) * SKILL_RANGE_SCALE;
+  const raw = Math.max(1, Number(skill.range || 5));
+  const prof = PROFESSION_RANGE[session.profession];
+  if (prof) {
+    const { lo, hi, min, max } = prof.skill;
+    // Tuyệt kỹ (tầng 5) và Trấn Phái đỉnh cao (_BT_) luôn đạt tầm tối đa của nghề.
+    if (Number(skill.tier) >= 5 || /_BT_/.test(String(skill.code || ''))) return max;
+    const t = Math.min(1, Math.max(0, (raw - lo) / (hi - lo)));
+    return min + (max - min) * t;
+  }
   const weapon = session.equipment?.weapon?.basicAttack;
+  const base = raw * SKILL_RANGE_SCALE;
   return RANGED_WEAPON_STYLES.has(weapon?.style) ? Math.max(base, Number(weapon.range) || 0) : base;
 }
 const DROP_TTL_MS = 120000;
@@ -139,16 +160,17 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
           const buffHpRate = buffPercent(buffs, 'buff_hp_regen') + vitalsPerSecond;
           const buffMpRate = buffPercent(buffs, 'buff_mp_regen') + vitalsPerSecond;
           const hpRate = buffHpRate + Math.max(0, Number(passive.hpRegenPct || 0));
-          const buffActive = buffHpRate > 0 || buffMpRate > 0;
+          const flatHpPerSec = Math.max(0, Number(buffs.buff_hp_flat?.value || 0));
+          const buffActive = buffHpRate > 0 || buffMpRate > 0 || flatHpPerSec > 0;
           const mpRate = buffMpRate + Math.max(0, Number(BALANCE.regen?.mpPctPerSec) || 0);
-          if (hpRate <= 0 && mpRate <= 0) {
+          if (hpRate <= 0 && mpRate <= 0 && flatHpPerSec <= 0) {
             session.regenCarryHp = 0;
             session.regenCarryMp = 0;
             if (debuffsExpired || debuffTicked) emitPlayerState(session);
             continue;
           }
           const hpGain = Math.min(Math.max(0, Number(session.maxHp || 0) - Number(session.hp || 0)),
-            Number(session.maxHp || 0) * hpRate + Number(session.regenCarryHp || 0));
+            Number(session.maxHp || 0) * hpRate + flatHpPerSec + Number(session.regenCarryHp || 0));
           const mpGain = Math.min(Math.max(0, Number(session.maxMp || 0) - Number(session.mp || 0)),
             Number(session.maxMp || 0) * mpRate + Number(session.regenCarryMp || 0));
           const hp = Math.floor(hpGain);
@@ -291,9 +313,8 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
         throw new DomainError('PVP_FLAG_REQUIRED', 'Bật chế độ Tàn sát để tấn công người đang Tu luyện', 409);
       }
       const basicAttack = skill ? null : session.equipment?.weapon?.basicAttack;
-      const profDefaultRange = session.profession === 'ARCHER' ? 160 : session.profession === 'MAGE' ? 144 : BASIC_ATTACK_RANGE;
-      const range = skill ? skillRange(session, skill) : (basicAttack?.range ?? profDefaultRange);
-      if (Math.hypot(target.x - session.x, target.y - session.y) > range) throw new DomainError('TARGET_OUT_OF_RANGE', 'Mục tiêu nằm ngoài tầm đánh', 409);
+      const range = skill ? skillRange(session, skill) : basicAttackRange(session, basicAttack);
+      if (Math.hypot(target.x - session.x, target.y - session.y) > range + RANGE_LATENCY_SLACK) throw new DomainError('TARGET_OUT_OF_RANGE', 'Mục tiêu nằm ngoài tầm đánh', 409);
       const needsLineOfSight = skill
         ? skill.requiresLineOfSight || RANGED_WEAPON_STYLES.has(session.equipment?.weapon?.basicAttack?.style)
         : ['staff', 'spear', 'bow', 'crossbow'].includes(basicAttack?.style) || session.profession === 'ARCHER' || session.profession === 'MAGE';
@@ -817,7 +838,7 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
           const rooted = activeStatus(monster, 'root', now);
           const slow = activeStatus(monster, 'slow', now);
           const speedMultiplier = slow ? 1 - Math.min(0.75, Math.max(0, slow.value / 100)) : 1;
-          const speed = Math.max(0.2, ((BASE_MOVEMENT_SPEED * 2) / 3) * 0.06 * Math.max(0.5, Number(monster.speed || 1))) * speedMultiplier;
+          const speed = Math.max(0.4, ((BASE_MOVEMENT_SPEED * 2) / 3) * 0.12 * Math.max(0.5, Number(monster.speed || 1))) * speedMultiplier;
           let nearestPlayer = null;
           let nearestDistance = Number.POSITIVE_INFINITY;
           for (const player of room.players.values()) {
@@ -982,6 +1003,12 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
 
   function emitPlayerState(session, { includeSkills = false } = {}) {
     const mods = resolveEquipmentModifiers(session.equipment || {});
+    // Người chơi khác cần biết máu thật (hồi máu/dùng bình/hồi sinh không đi qua player_move): chỉ phát khi đổi.
+    const vitalsKey = `${session.hp}/${session.maxHp}/${pkModeOf(session)}`;
+    if (session.mapCode && session._vitalsBroadcast !== vitalsKey) {
+      session._vitalsBroadcast = vitalsKey;
+      io.to(roomName(session.mapCode)).emit('player_vitals', { id: session.socketId, hp: session.hp, maxHp: session.maxHp, pkMode: pkModeOf(session) });
+    }
     io.to(session.socketId).emit('player_state_update', {
       hp: session.hp,
       maxHp: session.maxHp,
@@ -1322,9 +1349,8 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
       const monster = runtime.getMonster(mapCode, targetId);
       if (!monster || monster.dead) throw new DomainError('TARGET_NOT_FOUND', 'Mục tiêu không tồn tại hoặc đã bị hạ', 404);
       const basicAttack = skill ? null : session.equipment?.weapon?.basicAttack;
-      const profDefaultRange = session.profession === 'ARCHER' ? 160 : session.profession === 'MAGE' ? 144 : BASIC_ATTACK_RANGE;
-      const range = skill ? skillRange(session, skill) : (basicAttack?.range ?? profDefaultRange);
-      if (Math.hypot(monster.x - session.x, monster.y - session.y) > range) throw new DomainError('TARGET_OUT_OF_RANGE', 'Mục tiêu nằm ngoài tầm đánh', 409);
+      const range = skill ? skillRange(session, skill) : basicAttackRange(session, basicAttack);
+      if (Math.hypot(monster.x - session.x, monster.y - session.y) > range + RANGE_LATENCY_SLACK) throw new DomainError('TARGET_OUT_OF_RANGE', 'Mục tiêu nằm ngoài tầm đánh', 409);
       // Kỹ năng được nới tầm nhờ vũ khí xa cũng phải thông đường bắn như đòn thường, tránh bắn xuyên tường.
       const needsLineOfSight = skill
         ? skill.requiresLineOfSight || RANGED_WEAPON_STYLES.has(session.equipment?.weapon?.basicAttack?.style)
@@ -1696,6 +1722,24 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
     return updated;
   }
 
+  // Bình hồi dần: gắn buff hồi HP cố định mỗi giây (tickRegen cộng mỗi giây). Dùng bình mới thì ghi đè bình cũ.
+  async function applyItemRegen(userId, regen) {
+    const perSec = Math.floor(Number(regen?.perSec || 0));
+    const durationSec = Math.floor(Number(regen?.durationSec || 0));
+    if (!userId || perSec <= 0 || durationSec <= 0) return false;
+    for (const room of runtime.activeRooms()) {
+      for (const session of room.players.values()) {
+        if (String(session.userId) !== String(userId)) continue;
+        const buffs = currentBuffs(session);
+        buffs.buff_hp_flat = { value: perSec, expiresAt: Date.now() + durationSec * 1000, durationSec };
+        session.buffs = buffs;
+        emitPlayerState(session);
+        return true;
+      }
+    }
+    return false;
+  }
+
   async function playerChanged(userId) {
     if (!userId) return false;
     if (cluster?.enabled) {
@@ -1717,7 +1761,7 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
     disconnectLocal,
     playerChangedLocal,
   });
-  return { command, commandLocal, disconnect, disconnectLocal, playerChangedLocal, playerChanged, broadcastAnnouncement, runtime, stop, drain, catalogChanged, worldChanged, close: async () => { stop(); await drain(); } };
+  return { command, commandLocal, disconnect, disconnectLocal, playerChangedLocal, playerChanged, applyItemRegen, broadcastAnnouncement, runtime, stop, drain, catalogChanged, worldChanged, close: async () => { stop(); await drain(); } };
 }
 
 module.exports = { createGameplayService };
