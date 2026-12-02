@@ -164,6 +164,7 @@ test('player creation ignores client-controlled wallet, location, vitals and pro
       getRealmByCode: () => realm,
       getRootByCode: () => ({ id: 'KIM' }),
       listSkills: () => [],
+      getItemByCode: () => null,
       decoratePlayer: (player) => player,
     },
     world: { getDefault: () => start, getByCode: () => start },

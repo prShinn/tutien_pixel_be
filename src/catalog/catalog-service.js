@@ -1,7 +1,7 @@
 const seed = require('../data/mock-data');
 const { createProfessionSkills } = require('../data/profession-skills');
 const { BALANCE, deriveStats, resolvePassiveModifiers, effectiveMaxVitals, describeEquipment, combatPower } = require('../data/balance');
-const { autoCommonSkillCode, rootLoadout } = require('../skills/skill-loadout');
+const { autoCommonSkillCode, rootLoadout, rootPassiveCodes } = require('../skills/skill-loadout');
 
 const { SKILL_BOOK_CODE, SKILL_UPGRADE_CHANCES, cultivationUpgradeCost, resolveSkillLevel } = require('../skills/skill-progression');
 
@@ -10,7 +10,7 @@ const clone = (value) => structuredClone(value);
 // Existing item overrides predate weapon roles, so classify legacy catalog IDs explicitly.
 const legacyStaves = new Set([
   'MOC_WEAPON_NGOC_TRUC_TRUONG', 'THUY_WEAPON_THUY_LONG_TRUONG', 'HOA_WEAPON_HOA_LINH_TRUONG',
-  'QUANG_WEAPON_QUANG_MINH_TRUONG', 'LOI_WEAPON_THIEN_LOI_TRUONG',
+  'QUANG_WEAPON_QUANG_MINH_TRUONG', 'LOI_WEAPON_THIEN_LOI_TRUONG', 'MOC_WEAPON_CON_MU_LINH',
 ]);
 const legacySwords = new Set([
   'WEAPON_KIEM_GO', 'WEAPON_TRUC_KIEM', 'SWORD_BAO_KHI_1', 'KIM_WEAPON_THIET_KIEM',
@@ -228,7 +228,8 @@ function createCatalogService() {
         tuViLenCap: player.tuViLenCap || player.canhGioi?.tuViTienCap || 1,
         stats: player.stats || {},
         equipment,
-        learnedSkills,
+        // Nội tại linh căn luôn có hiệu lực nên tính vào lực chiến dù chưa lĩnh hội.
+        learnedSkills: [...new Set([...learnedSkills, ...rootPassiveCodes(skills, player.linhCan)])],
       });
       const legacyEquipment = {
         vuKhi: equipment.weapon,

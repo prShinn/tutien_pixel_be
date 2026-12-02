@@ -403,9 +403,10 @@ function deriveStats(stats = {}, equipment = {}, professionCode = null) {
 function resolvePassiveModifiers(skills = [], learnedSkills = [], linhCan = null) {
   const modifiers = Object.fromEntries(PASSIVE_MODIFIER_KEYS.map((key) => [key, 0]));
   const learned = new Set(learnedSkills || []);
-  if (!learned.size) return modifiers;
   for (const skill of skills || []) {
-    if (!learned.has(skill.code) || skill.category !== 'PASSIVE') continue;
+    if (skill.category !== 'PASSIVE') continue;
+    // Nội tại (tâm pháp) của chính linh căn nhân vật luôn có hiệu lực, không cần lĩnh hội.
+    if (!learned.has(skill.code) && !(linhCan && skill.linhCan === linhCan)) continue;
     if (linhCan && skill.linhCan !== linhCan && skill.linhCan !== 'COMMON') continue;
     for (const key of PASSIVE_MODIFIER_KEYS) {
       const value = Number(skill.passiveModifiers?.[key] || 0);

@@ -338,7 +338,7 @@ test('createMysqlStore brewAlchemy and breakthrough failure execute atomic SQL, 
         return [state.inventory.map((i) => ({ ...i }))];
       }
       if (sql.startsWith('SELECT slot, item_code AS itemCode FROM player_equipment')) return [[]];
-      if (sql.startsWith('SELECT skill_code AS skillCode FROM player_skills')) return [[]];
+      if (sql.startsWith('SELECT skill_code AS skillCode FROM player_skills') || /FROM player_skills AS learned/.test(sql)) return [[]];
       if (sql.startsWith('SELECT skill_code AS skillCode FROM player_equipped_skills')) return [[]];
       if (sql.startsWith('UPDATE wallets SET xu =')) {
         state.wallet.xu = params[0];
