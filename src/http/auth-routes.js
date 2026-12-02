@@ -33,6 +33,7 @@ function createAuthRouter(auth, config, { rateLimitRedis = null } = {}) {
     if (config.isProduction) return res.status(404).json({ ok: false, error: 'Không tìm thấy endpoint', code: 'NOT_FOUND', message: 'Không tìm thấy endpoint' });
     return res.status(201).json(await auth.createDemo());
   }));
+  router.post('/upgrade-demo', credentialsLimit, auth.authenticate, asyncRoute(async (req, res) => res.json(await auth.upgradeDemo(req.auth.sub, req.body))));
   router.get('/me', auth.authenticate, asyncRoute(async (req, res) => res.json({ user: await auth.me(req.auth.sub) })));
 
   return router;

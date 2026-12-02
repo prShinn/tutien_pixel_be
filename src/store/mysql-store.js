@@ -184,6 +184,15 @@ function createMysqlStore(config) {
       throw error;
     }
   }
+  async function updateDemoUserCredentials(userId, username, passwordHash) {
+    try {
+      const [result] = await pool.execute("UPDATE users SET username = ?, password_hash = ? WHERE id = ? AND LEFT(username, 5) = 'demo_' AND role = 'PLAYER'", [username, passwordHash, userId]);
+      return result.affectedRows === 1;
+    } catch (error) {
+      if (error.code === 'ER_DUP_ENTRY') throw new DomainError('USERNAME_TAKEN', 'Username đã tồn tại', 409);
+      throw error;
+    }
+  }
   async function upsertAdminUser(user) {
     await pool.execute(
       `INSERT INTO users (id, username, password_hash, role, status, created_at)
@@ -2736,7 +2745,7 @@ function createMysqlStore(config) {
     });
   }
 
-  return { init, backfillLegacyEquipment, healthCheck, bindCatalog, findUserByUsername, findUserById, insertUser, upsertAdminUser, saveRefreshToken, rotateRefreshToken, revokeRefreshToken, playerSnapshot, createPlayer, buyItem, sellItem, sellItems, sortInventory, useInventoryItem, allocateStats, updatePlayerName, savePlayerPosition, updateVitals, setPkMode, markPkCombat, respawn, pickupGroundItem, equipItem, unequipItem, enhanceEquipment, listEnhanceLogs, learnSkill, upgradeSkill, equipSkills, replayBreakthrough, breakthrough, replayAlchemy, brewAlchemy, listAlchemyLogs, questSnapshot, questAction, applyQuestEvent, listWalletLedger, listPlayerMail, claimPlayerMail, sendPlayerMail, getRetentionState, claimDailyCheckin, listAdminWorlds, saveAdminWorlds, deleteAdminWorld, listAdminContentRecords, pageAdminCatalog, getAdminContentRecord, listAdminAccounts, pageAdminAccounts, updateUserStatus, updateUserRole, resetUserPassword, mutateAdminContent, listAdminSkillVfx, mutateSkillVfx, close: () => pool.end() };
+  return { init, backfillLegacyEquipment, healthCheck, bindCatalog, findUserByUsername, findUserById, insertUser, updateDemoUserCredentials, upsertAdminUser, saveRefreshToken, rotateRefreshToken, revokeRefreshToken, playerSnapshot, createPlayer, buyItem, sellItem, sellItems, sortInventory, useInventoryItem, allocateStats, updatePlayerName, savePlayerPosition, updateVitals, setPkMode, markPkCombat, respawn, pickupGroundItem, equipItem, unequipItem, enhanceEquipment, listEnhanceLogs, learnSkill, upgradeSkill, equipSkills, replayBreakthrough, breakthrough, replayAlchemy, brewAlchemy, listAlchemyLogs, questSnapshot, questAction, applyQuestEvent, listWalletLedger, listPlayerMail, claimPlayerMail, sendPlayerMail, getRetentionState, claimDailyCheckin, listAdminWorlds, saveAdminWorlds, deleteAdminWorld, listAdminContentRecords, pageAdminCatalog, getAdminContentRecord, listAdminAccounts, pageAdminAccounts, updateUserStatus, updateUserRole, resetUserPassword, mutateAdminContent, listAdminSkillVfx, mutateSkillVfx, close: () => pool.end() };
 }
 
 module.exports = { createMysqlStore, canonicalJson };

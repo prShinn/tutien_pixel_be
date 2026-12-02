@@ -139,6 +139,19 @@ function createAuth({ store, secret }) {
     return session(user);
   }
 
+  // Demo → tài khoản thật: giữ nguyên user id nên nhân vật đang chơi vẫn gắn với tài khoản.
+  async function upgradeDemo(userId, input) {
+    const current = await store.findUserById(userId);
+    if (!current || current.status !== 'ACTIVE') throw new DomainError('UNAUTHORIZED', 'Tài khoản không tồn tại hoặc đã bị khóa', 401);
+    if (current.role !== 'PLAYER' || !current.username.startsWith('demo_')) throw new DomainError('NOT_DEMO_ACCOUNT', 'Chỉ tài khoản demo mới đăng ký được', 409);
+    const { username, password } = normalizeCredentials(input, { isRegister: true });
+    if (username.startsWith('demo_')) throw new DomainError('INVALID_CREDENTIALS', 'Username không được bắt đầu bằng demo_', 400);
+    if (await store.findUserByUsername(username)) throw new DomainError('USERNAME_TAKEN', 'Username đã tồn tại', 409);
+    const passwordHash = await bcrypt.hash(password, 12);
+    if (!(await store.updateDemoUserCredentials(userId, username, passwordHash))) throw new DomainError('NOT_DEMO_ACCOUNT', 'Chỉ tài khoản demo mới đăng ký được', 409);
+    return session({ ...current, username, passwordHash });
+  }
+
   async function refresh(input) {
     const priorToken = typeof input?.refreshToken === 'string' ? input.refreshToken : '';
     if (!/^[A-Za-z0-9_-]{60,80}$/.test(priorToken)) throw new DomainError('INVALID_REFRESH_TOKEN', 'Refresh token không hợp lệ', 401);
@@ -160,7 +173,7 @@ function createAuth({ store, secret }) {
     return { ok: true };
   }
 
-  return { register, login, refresh, logout, authenticate, authenticateToken, me, createDemo, ensureAdminUser };
+  return { register, login, refresh, logout, authenticate, authenticateToken, me, createDemo, upgradeDemo, ensureAdminUser };
 }
 
 module.exports = { createAuth };
