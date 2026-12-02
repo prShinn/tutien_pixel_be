@@ -75,7 +75,7 @@ const SIGNATURE_SKILLS = {
     AM: ['CT_AM_ANH', 'Ám Ảnh Độc Tiễn', '🌑', 3, 1.6, 13, 1, 13, 10, { vfxForm: 'crossbow-bolt', img: './assets/skills/bank-v1/am_thich.png', moTa: 'Trấn phái Ám: mũi tên bóng tối ăn mòn sinh lực.' }],
   },
   MAGE: {
-    KIM: ['PS_KIM_KIEM', 'Vạn Kim Kiếm Trận', '⚔️', 3, 1.6, 9, 3, 14, 11, { vfxForm: 'starburst', img: './assets/skills/bank-v1/bach_kiem_tran.png', moTa: 'Trấn phái Kim: triệu hồi kiếm trận kim khí cắt nát vùng.' }],
+    KIM: ['PS_KIM_KIEM', 'Vạn Kim Linh Trận', '🔶', 3, 1.6, 9, 3, 14, 11, { vfxForm: 'starburst', img: './assets/skills/bank-v1/kim_tam_phap.png', moTa: 'Trấn phái Kim: bày pháp trận kim khí, nghiền nát cả vùng.' }],
     MOC: ['PS_MOC_SINH', 'Khô Mộc Phùng Xuân', '🌿', 3, 1.25, 9, 3, 14, 13, { vfxForm: 'starburst', img: './assets/skills/bank-v1/sinh_truong.png', effect: 'heal', effectVal: 0, effectValPct: 0.22, moTa: 'Trấn phái Mộc: pháp trận sinh mệnh, vừa công vừa hồi 22% HP.' }],
     THUY: ['PS_THUY_LONG', 'Thủy Long Băng Phong', '❄️', 3, 1.5, 9, 3, 14, 11, { vfxForm: 'starburst', img: './assets/skills/bank-v1/cuu_thien_bang.png', effect: 'slow', effectVal: 30, thoiGianBuff: 3, moTa: 'Trấn phái Thủy: thủy long đóng băng làm chậm diện rộng.' }],
     HOA: ['PS_HOA_VAN', 'Phần Thiên Hỏa Hải', '🔥', 3, 1.75, 9, 3, 16, 12, { vfxForm: 'fireball', img: './assets/skills/bank-v1/hoa_vuc.png', moTa: 'Trấn phái Hỏa: biển lửa thiêu rụi mọi mục tiêu.' }],
@@ -132,7 +132,7 @@ const SECRET_SKILLS = {
     AM: ['CT_BT_AM', 'Dạ Ảnh Đoạt Mệnh Tiễn', 'da_anh_tram', 'shadow-needles'],
   },
   MAGE: {
-    KIM: ['PS_BT_KIM', 'Bách Kiếm Tru Tiên Trận', 'bach_kiem_tran', 'blade-rain'],
+    KIM: ['PS_BT_KIM', 'Kim Tinh Diệt Thế Trận', 'thien_loi_kim_giap', 'starburst'],
     MOC: ['PS_BT_MOC', 'Vạn Mộc Thành Lâm', 'van_moc_thanh', 'forest'],
     THUY: ['PS_BT_THUY', 'Cửu Thiên Băng Phong', 'cuu_thien_bang', 'snowfall'],
     HOA: ['PS_BT_HOA', 'Cửu Diễm Phần Không', 'cuu_diem_phan_khong', 'volcanic-lotus'],
