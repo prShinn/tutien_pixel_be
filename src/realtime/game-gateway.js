@@ -3,6 +3,7 @@ const { DomainError } = require('../domain');
 const commands = new Set([
   'world.join',
   'world.resync',
+  'world.route',
   'movement.intent',
   'map.change',
   'combat.attack',

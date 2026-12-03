@@ -110,8 +110,8 @@ function parseItem(input, catalog) {
     throw new DomainError('INVALID_ITEM_RARITY', 'Phẩm chất vật phẩm không hợp lệ');
   }
   const requiredRealmStt = input.requiredRealmStt == null ? 1 : Number(input.requiredRealmStt);
-  if (!Number.isSafeInteger(requiredRealmStt) || requiredRealmStt < 1 || requiredRealmStt > 12) {
-    throw new DomainError('INVALID_ITEM', 'Yêu cầu cảnh giới phải là số nguyên 1..12');
+  if (!Number.isSafeInteger(requiredRealmStt) || requiredRealmStt < 1 || requiredRealmStt > 13) {
+    throw new DomainError('INVALID_ITEM', 'Yêu cầu cảnh giới phải là số nguyên 1..13');
   }
   const itemLevel = input.itemLevel == null ? requiredRealmStt * 10 : Number(input.itemLevel);
   if (!Number.isSafeInteger(itemLevel) || itemLevel < 1 || itemLevel > 999) {
@@ -296,7 +296,7 @@ function parseAlchemyRecipe(input, catalog) {
   if (!Number.isSafeInteger(outputQuantity) || outputQuantity < 1 || outputQuantity > 99
       || !Number.isFinite(craftSuccessRate) || craftSuccessRate <= 0 || craftSuccessRate > maxRate
       || !Number.isFinite(mutationChance) || mutationChance < 0 || mutationChance > 0.5
-      || !Number.isSafeInteger(requiredRealmStt) || requiredRealmStt < 1 || requiredRealmStt > 12
+      || !Number.isSafeInteger(requiredRealmStt) || requiredRealmStt < 1 || requiredRealmStt > 13
       || !Number.isSafeInteger(costXu) || costXu < 0 || costXu > 100_000_000
       || !Number.isSafeInteger(costLinhThach) || costLinhThach < 0 || costLinhThach > 100_000_000) {
     throw new DomainError('INVALID_ALCHEMY_RECIPE', `Thông số tỷ lệ/chi phí luyện đan không hợp lệ (tỷ lệ thành công <= ${maxRate})`);
@@ -460,7 +460,9 @@ function parseLootTable(input, catalog) {
     }
     return { itemId, chance, min, max };
   });
-  return { id, entries };
+  const name = String(input.name ?? '').trim();
+  if (name.length > 80) throw new DomainError('INVALID_LOOT_TABLE', 'Tên bảng rớt tối đa 80 ký tự');
+  return { id, ...(name ? { name } : {}), entries };
 }
 
 function createAdminContentService({ store, catalog, world, quests, onCatalogChange = () => {} }) {
@@ -633,7 +635,7 @@ function createAdminContentService({ store, catalog, world, quests, onCatalogCha
     if (collection === 'alchemyRecipes') input = parseAlchemyRecipe(input, catalog);
     if (collection === 'lootTables') input = parseLootTable(input, catalog);
     if (collection === 'roleBalance') input = parseRoleBalance(input);
-    if (collection === 'quests') input = validateQuestDefinition(input, catalog.listItems(), world.listSummaries(), catalog.listMonsters(), npcDirectory(world));
+    if (collection === 'quests') input = validateQuestDefinition(input, catalog.listItems(), world.listSummaries(), catalog.listMonsters(), npcDirectory(world), (code) => world.getByCode(code));
     if (collection === 'quests') {
       assertQuestGraph(input, quests.list?.() || QUEST_DEFINITIONS);
       assertNotGate(input);
@@ -684,7 +686,7 @@ function createAdminContentService({ store, catalog, world, quests, onCatalogCha
       input = parseRoleBalance(merged);
     }
     if (collection === 'quests') {
-      input = validateQuestDefinition({ ...previous, ...input, id }, catalog.listItems(), world.listSummaries(), catalog.listMonsters(), npcDirectory(world));
+      input = validateQuestDefinition({ ...previous, ...input, id }, catalog.listItems(), world.listSummaries(), catalog.listMonsters(), npcDirectory(world), (code) => world.getByCode(code));
       assertQuestGraph(input, quests.list?.() || QUEST_DEFINITIONS);
       assertNotGate(input);
       assertReachable(input);

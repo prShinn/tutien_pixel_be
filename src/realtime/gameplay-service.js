@@ -1,5 +1,6 @@
 const crypto = require('node:crypto');
 const { PROGRESSION_GATES } = require('../quests/quest-catalog');
+const { portalGate, findRoute } = require('../quests/quest-areas');
 const { canHoldQuests } = require('../quests/quest-npcs');
 const { DomainError } = require('../domain');
 const { validateRequestId } = require('../inventory/inventory-service');
@@ -716,11 +717,7 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
     if (!portal) throw new DomainError('PORTAL_NOT_FOUND_OR_OUT_OF_RANGE', 'Hãy đứng gần cổng hợp lệ để chuyển bản đồ', 409);
     const target = world.getByCode(targetCode);
     if (!target) throw new DomainError('WORLD_NOT_FOUND', 'Bản đồ đích không tồn tại hoặc chưa publish', 404);
-    const progressionGate = PROGRESSION_GATES[target.code] || null;
-    // Điều kiện do Admin cấu hình trên chính portal luôn thắng; luật cứng ở trên chỉ là mặc định cho hai map gốc.
-    const gate = portal.requiredQuestId
-      ? { questId: portal.requiredQuestId, statuses: ['ready', 'completed'], message: portal.lockedMessage }
-      : progressionGate;
+    const gate = portalGate(portal, target.code, PROGRESSION_GATES);
     if (gate?.questId) {
       const snapshot = await quests.snapshot(socket.auth.sub);
       const requiredQuest = snapshot.quests.find((entry) => entry.id === gate.questId);
@@ -1603,11 +1600,30 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
     return chat;
   }
 
+  // Chỉ đường cho tự tìm đường: trả cổng kế tiếp tính từ bản đồ máy chủ đang giữ cho người chơi.
+  async function routeCommand(socket, payload) {
+    const session = requireSession(socket);
+    const targetCode = typeof payload.mapCode === 'string' ? payload.mapCode.trim().toLowerCase() : '';
+    const target = targetCode && targetCode.length <= 80 ? world.getByCode(targetCode) : null;
+    if (!target) throw new DomainError('WORLD_NOT_FOUND', 'Bản đồ đích không tồn tại hoặc chưa publish', 404);
+    const fromCode = session.mapCode;
+    if (target.code === fromCode) return { fromCode, mapCode: target.code, arrived: true, next: null, hops: 0 };
+    const snapshot = await quests.snapshot(socket.auth.sub);
+    const isOpen = (gate) => gate.statuses.includes(snapshot.quests.find((entry) => entry.id === gate.questId)?.status);
+    const route = findRoute(world, fromCode, target.code, isOpen, PROGRESSION_GATES);
+    if (!route.first) {
+      if (route.blocked && findRoute(world, fromCode, target.code, null).first) throw new DomainError('PORTAL_LOCKED', route.blocked.message || 'Đường đi còn cổng chưa mở khóa', 409);
+      throw new DomainError('ROUTE_NOT_FOUND', `Chưa có đường tới ${target.tenMap || target.code}`, 409);
+    }
+    return { fromCode, mapCode: target.code, arrived: false, next: route.first, hops: route.hops };
+  }
+
   async function dispatch(socket, command, payload, requestId) {
     if (command === 'world.join') return join(socket, payload);
     if (command === 'world.resync') return join(socket, payload, true);
     if (command === 'movement.intent') return movement(socket, payload);
     if (command === 'map.change') return changeMap(socket, payload);
+    if (command === 'world.route') return routeCommand(socket, payload);
     if (command === 'combat.attack') return combatAttack(socket, payload, requestId);
     if (command === 'combat.skill') return castSkill(socket, payload, requestId);
     if (command === 'loot.pickup') return pickup(socket, payload, requestId);

@@ -3,6 +3,7 @@ const { validateRequestId } = require('../inventory/inventory-service');
 const { QUEST_DEFINITIONS } = require('./quest-catalog');
 const { parseRequirements } = require('./quest-requirements');
 const { npcDirectory, bindNpcs } = require('./quest-npcs');
+const { bindAreas } = require('./quest-areas');
 
 const QUEST_ID = /^[a-z0-9_-]{1,64}$/;
 const EVENT_TYPES = new Set(['monster_kill', 'collect_item', 'map_enter', 'reach_realm']);
@@ -40,6 +41,34 @@ function applyNpcs(quest, npcs) {
   }
 }
 
+const mapNameOf = (worlds, code) => {
+  const entry = worlds.find((world) => world.code === code);
+  return entry ? String(entry.tenMap || entry.code) : '';
+};
+
+// getWorld = null khi nạp bản ghi đã lưu: bãi quái bị xóa sau đó thì điểm đến lùi về cả bản đồ.
+// Nhãn khu vực luôn lấy tên bản đồ trong dữ liệu, chỉ nhiệm vụ cũ mới còn chữ nhập tay.
+function applyArea(quest, worlds, getWorld) {
+  if (quest.area == null || quest.eventType === 'reach_realm' || quest.eventType === 'map_enter' || !quest.area.mapCode) {
+    delete quest.area;
+    const target = quest.eventType === 'reach_realm' ? '' : mapNameOf(worlds, quest.targetMapCode);
+    if (!String(quest.location || '').trim() && target) quest.location = target;
+    return;
+  }
+  const { mapCode, packId = null } = quest.area;
+  const invalid = (message) => new DomainError('INVALID_QUEST_AREA', message, 400);
+  if (typeof mapCode !== 'string' || (getWorld && !worlds.some((world) => world.code === mapCode))) {
+    throw invalid('Bản đồ làm nhiệm vụ không có trong danh mục');
+  }
+  if (packId != null && packId !== '' && (typeof packId !== 'string' || packId.length > 80
+      || (getWorld && !(getWorld(mapCode)?.monsterSpawns || []).some((pack) => pack.packId === packId)))) {
+    throw invalid('Bãi quái không có trên bản đồ đã chọn');
+  }
+  if (quest.targetMapCode && quest.targetMapCode !== mapCode) throw invalid('Khu vực làm nhiệm vụ phải trùng bản đồ giới hạn tiến độ');
+  quest.area = packId ? { mapCode, packId } : { mapCode };
+  quest.location = mapNameOf(worlds, mapCode) || quest.location;
+}
+
 // Kiểm quan hệ giữa các nhiệm vụ trước khi Admin lưu: cấu hình sai ở đây sẽ khóa người chơi vĩnh viễn.
 function assertQuestGraph(quest, definitions) {
   const byId = new Map(definitions.map((entry) => [entry.id, entry]));
@@ -65,11 +94,13 @@ function assertQuestGraph(quest, definitions) {
   }
 }
 
-function validateQuestDefinition(input, items, worlds = [], monsters = [], npcs = null) {
+function validateQuestDefinition(input, items, worlds = [], monsters = [], npcs = null, getWorld = null) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new DomainError('INVALID_QUEST', 'Dữ liệu nhiệm vụ không hợp lệ', 400);
   const quest = structuredClone(input);
   const integer = (value, min, max) => Number.isSafeInteger(value) && value >= min && value <= max;
+  applyArea(quest, worlds, getWorld);
   applyNpcs(quest, npcs);
+  if (!String(quest.location || '').trim()) quest.location = 'Mọi nơi';
   if (typeof quest.id !== 'string' || !QUEST_ID.test(quest.id) || !QUEST_CATEGORIES.has(quest.category)
       || !String(quest.title || '').trim() || quest.title.length > 100
       || !String(quest.giver || '').trim() || quest.giver.length > 80
@@ -189,7 +220,7 @@ function createQuestService({ store, catalog, world, players, initialOverrides =
 
   // Lực chiến tính bằng đúng công thức hiển thị cho người chơi.
   const combatPowerOf = players ? (player) => players.decorate(player).combatPower : null;
-  const bound = () => bindNpcs(definitions, npcDirectory(world));
+  const bound = () => bindAreas(bindNpcs(definitions, npcDirectory(world)), world, catalog);
 
   async function snapshot(userId) {
     return store.questSnapshot(userId, bound(), combatPowerOf);

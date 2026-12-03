@@ -9,13 +9,13 @@ const skillBookReward = (amount) => ({
 const QUEST_DEFINITIONS = Object.freeze([
   {
     id: 'skill-book-training', giverNpcId: 'npc_truong_thon', category: 'side', title: 'Bí kíp nhập môn', giver: 'Lão Tu Sĩ',
-    location: 'Bình Nguyên Hoang Dã', summary: 'Thử sức chiến đấu để nhận sách học kỹ năng.',
+    area: { mapCode: 'binh_nguyen' }, location: 'Bình Nguyên Hoang Dã', summary: 'Thử sức chiến đấu để nhận sách học kỹ năng.',
     objective: 'Đánh bại yêu thú', target: 3, initialStatus: 'available', initialProgress: 0,
     eventType: 'monster_kill', rewards: [skillBookReward(2)],
   },
   {
     id: 'first-journey', giverNpcId: 'npc_truong_thon', category: 'main', title: 'Lời dặn của Lão Tu Sĩ', giver: 'Lão Tu Sĩ',
-    location: 'Bình Nguyên Hoang Dã', summary: 'Rèn luyện bước đầu để chuẩn bị rời Thanh Vân Trấn.',
+    area: { mapCode: 'binh_nguyen' }, location: 'Bình Nguyên Hoang Dã', summary: 'Rèn luyện bước đầu để chuẩn bị rời Thanh Vân Trấn.',
     objective: 'Đánh bại yêu thú', target: 3, initialStatus: 'active', initialProgress: 0,
     eventType: 'monster_kill', rewards: [
       { type: 'xu', amount: 50, icon: 'icon-coins', label: '50 Xu' },
@@ -25,7 +25,7 @@ const QUEST_DEFINITIONS = Object.freeze([
   },
   {
     id: 'plain-training', giverNpcId: 'npc_truong_thon', category: 'side', title: 'Thử sức ở Bình Nguyên', giver: 'Lão Tu Sĩ',
-    location: 'Bình Nguyên Hoang Dã', summary: 'Rèn luyện kỹ năng chiến đấu trước khi tiến sâu vào vùng hoang dã.',
+    area: { mapCode: 'binh_nguyen' }, location: 'Bình Nguyên Hoang Dã', summary: 'Rèn luyện kỹ năng chiến đấu trước khi tiến sâu vào vùng hoang dã.',
     objective: 'Đánh bại yêu thú', target: 5, initialStatus: 'available', initialProgress: 0,
     eventType: 'monster_kill', rewards: [
       { type: 'xu', amount: 80, icon: 'icon-coins', label: '80 Xu' },
@@ -184,6 +184,7 @@ function makeSnapshot(meta, states, definitions = QUEST_DEFINITIONS, realmRank =
         status: locked ? 'locked' : status,
         requiresQuestTitle: prerequisite && (prerequisite.category !== 'secret' || isStarted(prerequisiteState)) ? prerequisite.title : null,
         giverNpc: npcView(definition.npc?.giver),
+        destination: !locked && status === 'active' && definition.destination ? { ...definition.destination } : null,
         turnInNpc: npcView(definition.npc?.turnIn),
         chain: definition.chainId ? { id: definition.chainId, name: definition.chainName, step: definition.chainStep } : null,
         requirements: !locked && status === 'available' ? checkRequirements(definition.requirements, context) : [],
