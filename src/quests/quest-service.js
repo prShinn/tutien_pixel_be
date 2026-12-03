@@ -2,10 +2,12 @@ const { DomainError } = require('../domain');
 const { validateRequestId } = require('../inventory/inventory-service');
 const { QUEST_DEFINITIONS } = require('./quest-catalog');
 const { parseRequirements } = require('./quest-requirements');
+const { npcDirectory, bindNpcs } = require('./quest-npcs');
 
 const QUEST_ID = /^[a-z0-9_-]{1,64}$/;
 const EVENT_TYPES = new Set(['monster_kill', 'collect_item', 'map_enter', 'reach_realm']);
-const QUEST_CATEGORIES = new Set(['main', 'side', 'daily']);
+const QUEST_CATEGORIES = new Set(['main', 'side', 'daily', 'secret']);
+const NPC_ID = /^[A-Za-z0-9_-]{1,80}$/;
 
 function applyChain(quest) {
   if (quest.chainId == null || quest.chainId === '') {
@@ -22,6 +24,22 @@ function applyChain(quest) {
   quest.chainName = name;
 }
 
+// npcs = null khi nạp bản ghi đã lưu: NPC biến mất không được làm mất cả nhiệm vụ.
+function applyNpcs(quest, npcs) {
+  for (const key of ['giverNpcId', 'turnInNpcId']) {
+    if (quest[key] == null || quest[key] === '') { delete quest[key]; continue; }
+    if (typeof quest[key] !== 'string' || !NPC_ID.test(quest[key]) || (npcs && !npcs.has(quest[key]))) {
+      throw new DomainError('INVALID_QUEST_NPC', 'NPC giao hoặc trả nhiệm vụ không có trên bản đồ đã publish', 400);
+    }
+  }
+  if (quest.turnInNpcId && !quest.giverNpcId) throw new DomainError('INVALID_QUEST_NPC', 'Có NPC trả thì phải chọn NPC giao', 400);
+  const giver = npcs?.get(quest.giverNpcId);
+  if (giver) {
+    quest.giver = giver.name;
+    if (!String(quest.location || '').trim()) quest.location = giver.mapName;
+  }
+}
+
 // Kiểm quan hệ giữa các nhiệm vụ trước khi Admin lưu: cấu hình sai ở đây sẽ khóa người chơi vĩnh viễn.
 function assertQuestGraph(quest, definitions) {
   const byId = new Map(definitions.map((entry) => [entry.id, entry]));
@@ -29,7 +47,7 @@ function assertQuestGraph(quest, definitions) {
   if (quest.requiresQuestId) {
     const parent = byId.get(quest.requiresQuestId);
     if (!parent) throw new DomainError('INVALID_QUEST_PREREQUISITE', 'Nhiệm vụ tiên quyết không tồn tại', 400);
-    if (parent.hidden && !quest.hidden) throw new DomainError('INVALID_QUEST_PREREQUISITE', 'Nhiệm vụ tiên quyết đang bị ẩn', 400);
+    if (parent.hidden && !quest.hidden) throw new DomainError('INVALID_QUEST_PREREQUISITE', 'Nhiệm vụ tiên quyết đang bị tạm tắt', 400);
     const visited = new Set([quest.id]);
     for (let current = parent; current; current = byId.get(current.requiresQuestId)) {
       if (visited.has(current.id)) throw new DomainError('INVALID_QUEST_PREREQUISITE', 'Chuỗi nhiệm vụ bị vòng lặp', 400);
@@ -38,7 +56,7 @@ function assertQuestGraph(quest, definitions) {
   }
   if (quest.hidden) {
     const child = [...byId.values()].find((entry) => entry.requiresQuestId === quest.id && !entry.hidden);
-    if (child) throw new DomainError('QUEST_IN_USE', `Không thể ẩn: nhiệm vụ “${child.title || child.id}” đang phụ thuộc`, 409);
+    if (child) throw new DomainError('QUEST_IN_USE', `Không thể tạm tắt: nhiệm vụ “${child.title || child.id}” đang phụ thuộc`, 409);
   }
   if (quest.chainId) {
     const clash = [...byId.values()].find((entry) => entry.id !== quest.id && !entry.hidden && !quest.hidden
@@ -47,10 +65,11 @@ function assertQuestGraph(quest, definitions) {
   }
 }
 
-function validateQuestDefinition(input, items, worlds = [], monsters = []) {
+function validateQuestDefinition(input, items, worlds = [], monsters = [], npcs = null) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new DomainError('INVALID_QUEST', 'Dữ liệu nhiệm vụ không hợp lệ', 400);
   const quest = structuredClone(input);
   const integer = (value, min, max) => Number.isSafeInteger(value) && value >= min && value <= max;
+  applyNpcs(quest, npcs);
   if (typeof quest.id !== 'string' || !QUEST_ID.test(quest.id) || !QUEST_CATEGORIES.has(quest.category)
       || !String(quest.title || '').trim() || quest.title.length > 100
       || !String(quest.giver || '').trim() || quest.giver.length > 80
@@ -80,7 +99,12 @@ function validateQuestDefinition(input, items, worlds = [], monsters = []) {
   } else {
     delete quest.requirements;
   }
-  if (quest.hidden != null && typeof quest.hidden !== 'boolean') throw new DomainError('INVALID_QUEST', 'Tùy chọn ẩn nhiệm vụ không hợp lệ', 400);
+  if (quest.category === 'secret') {
+    if (!quest.giverNpcId) throw new DomainError('INVALID_QUEST_NPC', 'Nhiệm vụ ẩn cần chọn NPC giao', 400);
+    quest.initialStatus = 'available';
+    quest.initialProgress = 0;
+  }
+  if (quest.hidden != null && typeof quest.hidden !== 'boolean') throw new DomainError('INVALID_QUEST', 'Tùy chọn tạm tắt nhiệm vụ không hợp lệ', 400);
   if (!quest.hidden) delete quest.hidden;
   if (quest.turnInItems != null && typeof quest.turnInItems !== 'boolean') {
     throw new DomainError('INVALID_QUEST', 'Tùy chọn giao vật phẩm không hợp lệ', 400);
@@ -165,24 +189,46 @@ function createQuestService({ store, catalog, world, players, initialOverrides =
 
   // Lực chiến tính bằng đúng công thức hiển thị cho người chơi.
   const combatPowerOf = players ? (player) => players.decorate(player).combatPower : null;
+  const bound = () => bindNpcs(definitions, npcDirectory(world));
 
   async function snapshot(userId) {
-    return store.questSnapshot(userId, definitions, combatPowerOf);
+    return store.questSnapshot(userId, bound(), combatPowerOf);
   }
 
-  async function mutate(userId, requestId, questId, action) {
+  // Những việc một NPC đang có cho người chơi, gồm cả nhiệm vụ bí ẩn vừa đủ điều kiện. Bên gọi phải kiểm khoảng cách.
+  async function talk(userId, npcId) {
+    const result = await store.questSnapshot(userId, bound(), combatPowerOf, npcId);
+    const offers = result.quests.filter((quest) => (
+      (quest.status === 'available' && quest.giverNpc?.id === npcId)
+      || (['active', 'ready'].includes(quest.status) && quest.turnInNpc?.id === npcId)
+    ));
+    return { npcId, quests: offers };
+  }
+
+  // npcId chỉ do máy chủ realtime truyền vào sau khi đã kiểm vị trí; REST không truyền nên không lách được.
+  async function mutate(userId, requestId, questId, action, { npcId = null } = {}) {
     validateRequestId(requestId);
     if (!['accept', 'track', 'claim'].includes(action)) throw new DomainError('INVALID_QUEST_ACTION', 'Thao tác nhiệm vụ không hợp lệ');
-    const result = await store.questAction(userId, requestId, String(questId || ''), action, definitions, catalog.listItems(), catalog.roleBalance?.reward, combatPowerOf);
+    const current = bound();
+    const definition = current.find((quest) => quest.id === String(questId || ''));
+    const required = action === 'accept' ? definition?.npc?.giver : action === 'claim' ? definition?.npc?.turnIn : null;
+    // Nhiệm vụ ẩn: sai chỗ (hoặc mất NPC giao) thì trả như không tồn tại, không lộ tên nhiệm vụ hay NPC.
+    const secret = definition?.category === 'secret';
+    if (secret && action === 'accept' && !required) throw new DomainError('QUEST_NOT_FOUND', 'Nhiệm vụ không tồn tại', 404);
+    if (required && required.id !== npcId) {
+      if (secret) throw new DomainError('QUEST_NOT_FOUND', 'Nhiệm vụ không tồn tại', 404);
+      throw new DomainError('QUEST_NPC_REQUIRED', `Hãy đến gặp ${required.name} ở ${required.mapName}`, 409);
+    }
+    const result = await store.questAction(userId, requestId, String(questId || ''), action, current, catalog.listItems(), catalog.roleBalance?.reward, combatPowerOf);
     return result.result;
   }
 
   async function applyEvent(userId, eventId, event) {
     validateRequestId(eventId);
-    return (await store.applyQuestEvent(userId, eventId, event, definitions, combatPowerOf)).result;
+    return (await store.applyQuestEvent(userId, eventId, event, bound(), combatPowerOf)).result;
   }
 
-  return { snapshot, mutate, applyEvent, list, applyOverrides };
+  return { snapshot, talk, mutate, applyEvent, list, applyOverrides };
 }
 
 module.exports = { createQuestService, validateQuestDefinition, assertQuestGraph };

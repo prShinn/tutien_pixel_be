@@ -4,6 +4,7 @@ const { PROFESSIONS, createProfessionSkills } = require('../data/profession-skil
 const { parseRoleBalance } = require('../data/role-balance');
 const { QUEST_DEFINITIONS, PROGRESSION_GATES } = require('../quests/quest-catalog');
 const { validateQuestDefinition, assertQuestGraph } = require('../quests/quest-service');
+const { npcDirectory, lockedQuestNpcs } = require('../quests/quest-npcs');
 
 const EDITABLE = new Set(['quests', 'items', 'skills', 'monsters', 'alchemyRecipes', 'lootTables', 'roleBalance']);
 const VALID_ITEM_TYPES = new Set(BALANCE.itemTaxonomy?.types || [
@@ -479,11 +480,21 @@ function createAdminContentService({ store, catalog, world, quests, onCatalogCha
   // Các bản ghi khác đang tham chiếu tới (collection, id); xóa khi còn tham chiếu sẽ làm quái hết rớt đồ,
   // công thức luyện đan hỏng hoặc nhiệm vụ không hoàn thành được mà không có cảnh báo nào.
   function assertNotGate(quest) {
-    if (!quest.hidden) return;
+    if (!quest.hidden && quest.category !== 'secret') return;
     const portals = (world.listSummaries?.() || []).flatMap((entry) => world.getByCode?.(entry.code)?.portals || []);
     if (Object.values(PROGRESSION_GATES).some((gate) => gate.questId === quest.id) || portals.some((portal) => portal.requiredQuestId === quest.id)) {
-      throw new DomainError('QUEST_IN_USE', 'Không thể ẩn: có cổng bản đồ đang yêu cầu nhiệm vụ này', 409);
+      throw new DomainError('QUEST_IN_USE', 'Không thể tạm tắt hoặc chuyển thành nhiệm vụ ẩn: có cổng bản đồ đang yêu cầu nhiệm vụ này', 409);
     }
+  }
+
+  // Chỉ chặn lỗi kẹt do bản lưu này gây ra.
+  function assertReachable(quest) {
+    const maps = (world.listSummaries?.() || []).map((entry) => world.getByCode?.(entry.code)).filter(Boolean);
+    const current = quests.list?.() || QUEST_DEFINITIONS;
+    const before = lockedQuestNpcs(current, maps, PROGRESSION_GATES);
+    const after = lockedQuestNpcs([...current.filter((entry) => entry.id !== quest.id), quest], maps, PROGRESSION_GATES);
+    const added = [...after].find(([id]) => !before.has(id));
+    if (added) throw new DomainError('INVALID_QUEST_NPC', added[1], 400);
   }
 
   function contentReferences(collection, id) {
@@ -622,10 +633,11 @@ function createAdminContentService({ store, catalog, world, quests, onCatalogCha
     if (collection === 'alchemyRecipes') input = parseAlchemyRecipe(input, catalog);
     if (collection === 'lootTables') input = parseLootTable(input, catalog);
     if (collection === 'roleBalance') input = parseRoleBalance(input);
-    if (collection === 'quests') input = validateQuestDefinition(input, catalog.listItems(), world.listSummaries(), catalog.listMonsters());
+    if (collection === 'quests') input = validateQuestDefinition(input, catalog.listItems(), world.listSummaries(), catalog.listMonsters(), npcDirectory(world));
     if (collection === 'quests') {
       assertQuestGraph(input, quests.list?.() || QUEST_DEFINITIONS);
       assertNotGate(input);
+      assertReachable(input);
     }
     const id = recordId(collection, input);
     if (!id) throw new DomainError('CONTENT_ID_REQUIRED', 'Bản ghi cần có id hoặc code');
@@ -672,9 +684,10 @@ function createAdminContentService({ store, catalog, world, quests, onCatalogCha
       input = parseRoleBalance(merged);
     }
     if (collection === 'quests') {
-      input = validateQuestDefinition({ ...previous, ...input, id }, catalog.listItems(), world.listSummaries(), catalog.listMonsters());
+      input = validateQuestDefinition({ ...previous, ...input, id }, catalog.listItems(), world.listSummaries(), catalog.listMonsters(), npcDirectory(world));
       assertQuestGraph(input, quests.list?.() || QUEST_DEFINITIONS);
       assertNotGate(input);
+      assertReachable(input);
     }
     const document = ['items', 'alchemyRecipes', 'lootTables', 'roleBalance', 'quests'].includes(collection)
       ? { ...input, id: previous.id || id }

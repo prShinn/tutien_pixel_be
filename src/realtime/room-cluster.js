@@ -407,7 +407,7 @@ function createRoomCluster({ io, redisUrl, players, world, clientFactory } = {})
 
   async function runCachedCommand(socket, envelope, ownerToken, mapCode, runLocal) {
     const type = envelope?.type;
-    if (!['map.change', 'combat.attack', 'combat.skill', 'loot.pickup', 'chat.send'].includes(type)) return runLocal();
+    if (!['map.change', 'combat.attack', 'combat.skill', 'loot.pickup', 'chat.send', 'quest.accept', 'quest.claim'].includes(type)) return runLocal();
     const userId = socket.auth?.sub;
     const requestId = typeof envelope?.requestId === 'string' ? envelope.requestId : '';
     if (!userId || !requestId) return runLocal();

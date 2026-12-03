@@ -1,5 +1,6 @@
 const crypto = require('node:crypto');
 const { PROGRESSION_GATES } = require('../quests/quest-catalog');
+const { canHoldQuests } = require('../quests/quest-npcs');
 const { DomainError } = require('../domain');
 const { validateRequestId } = require('../inventory/inventory-service');
 const { BALANCE, deriveStats, professionOf, weightedStat, resolveEquipmentModifiers, resolvePassiveModifiers, effectiveMaxVitals, mitigateDamage, skillMpCost, skillEffectAmount, affinityProfile, affinityCritBonus, elementalStrength } = require('../data/balance');
@@ -12,6 +13,8 @@ const { createRoleBalance } = require('../data/role-balance');
 const BASE_MOVEMENT_SPEED = 44;
 const PICKUP_RANGE = 22;
 const PORTAL_RANGE = 14;
+// FE cho bấm NPC trong 24 đơn vị; chừa thêm cho độ trễ vị trí.
+const NPC_TALK_RANGE = 32;
 const BASIC_ATTACK_RANGE = 26;
 const SKILL_RANGE_SCALE = 6;
 const RANGED_WEAPON_STYLES = new Set(['staff', 'bow', 'crossbow']);
@@ -589,9 +592,11 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
     if (!(Number(session.hp) > 0)) throw new DomainError('PLAYER_DEAD', 'Nhân vật đã tử vong, hãy hồi sinh trước', 409);
   }
 
-  async function syncPlayerState(session) {
+  // keepVitals: thao tác không đụng máu/linh khí thì giữ số đang chạy, tránh "hồi sinh" người vừa bị quái hạ trong lúc đọc DB.
+  async function syncPlayerState(session, { keepVitals = false } = {}) {
     const fresh = await players.snapshot(session.userId);
     const freshRealm = fresh.canhGioi || catalog.getRealmByCode?.(fresh.realmCode) || null;
+    const live = keepVitals ? { hp: session.hp, mp: session.mp } : null;
     Object.assign(session, {
       name: fresh.name,
       gender: fresh.gender,
@@ -626,6 +631,7 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
       y: session.y,
       mapCode: session.mapCode,
     });
+    if (live) Object.assign(session, live);
     syncEffectiveVitals(session, fresh);
     return session;
   }
@@ -1559,6 +1565,31 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
     return { accepted: true, dropId: drop.id, player, questState };
   }
 
+  function requireNearbyNpc(session, payload) {
+    const npcId = typeof payload.npcId === 'string' ? payload.npcId.trim() : '';
+    const npc = (world.getByCode(session.mapCode)?.npcs || []).find((entry) => entry.id === npcId && canHoldQuests(entry));
+    if (!npc || Math.hypot(Number(npc.x) - session.x, Number(npc.y) - session.y) > NPC_TALK_RANGE) {
+      throw new DomainError('NPC_OUT_OF_RANGE', 'Hãy đứng gần NPC để nói chuyện', 409);
+    }
+    return npc;
+  }
+
+  async function questCommand(socket, action, payload, requestId) {
+    const session = requireSession(socket);
+    requireAlive(session);
+    const npc = requireNearbyNpc(session, payload);
+    if (action === 'talk') return quests.talk(socket.auth.sub, npc.id);
+    const questId = typeof payload.questId === 'string' ? payload.questId.trim() : '';
+    if (!questId || questId.length > 64) throw new DomainError('QUEST_NOT_FOUND', 'Nhiệm vụ không tồn tại', 404);
+    const result = await quests.mutate(socket.auth.sub, requestId, questId, action, { npcId: npc.id });
+    if (result.player) {
+      // Phí và phần thưởng đã commit: lỗi đồng bộ phiên không được biến thành "nhận thất bại".
+      try { await syncPlayerState(session, { keepVitals: true }); }
+      catch (error) { process.stderr.write(`${JSON.stringify({ level: 'error', event: 'quest_session_sync_failed', code: error?.code || 'INTERNAL_ERROR' })}\n`); }
+    }
+    return result;
+  }
+
   function sendChat(socket, payload) {
     const session = requireSession(socket);
     if (typeof payload.message !== 'string') throw new DomainError('INVALID_CHAT_MESSAGE', 'Tin nhắn phải là chuỗi văn bản');
@@ -1581,6 +1612,7 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
     if (command === 'combat.skill') return castSkill(socket, payload, requestId);
     if (command === 'loot.pickup') return pickup(socket, payload, requestId);
     if (command === 'chat.send') return sendChat(socket, payload);
+    if (command.startsWith('quest.')) return questCommand(socket, command.slice('quest.'.length), payload, requestId);
     if (command === 'player.pk_mode') return setPkMode(socket, payload, requestId);
     throw new DomainError('INVALID_COMMAND', 'Command không được hỗ trợ');
   }
@@ -1592,9 +1624,9 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
     validateRequestId(requestId);
     const payload = requirePayload(envelope?.payload ?? {});
     const run = () => dispatch(socket, commandName, payload, requestId);
-    const changesSession = ['world.join', 'world.resync', 'map.change', 'combat.attack', 'combat.skill', 'loot.pickup'].includes(commandName);
+    const changesSession = ['world.join', 'world.resync', 'map.change', 'combat.attack', 'combat.skill', 'loot.pickup', 'quest.accept', 'quest.claim'].includes(commandName);
     const execute = () => track(changesSession ? withMonsterLock(`session:${socket.id}`, run) : run());
-    const shouldCache = ['map.change', 'combat.attack', 'combat.skill', 'loot.pickup', 'chat.send'].includes(commandName);
+    const shouldCache = ['map.change', 'combat.attack', 'combat.skill', 'loot.pickup', 'chat.send', 'quest.accept', 'quest.claim'].includes(commandName);
     if (!shouldCache) return { requestId, command: commandName, result: await execute() };
 
     const cacheKey = `${socket.auth.sub}:${requestId}`;

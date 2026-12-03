@@ -1,6 +1,8 @@
 const crypto = require('node:crypto');
 const { DomainError } = require('../domain');
 const { isMonsterSpawnTile } = require('../world/world-service');
+const { canHoldQuests, npcDirectory, lockedQuestNpcs } = require('../quests/quest-npcs');
+const { PROGRESSION_GATES } = require('../quests/quest-catalog');
 
 function clone(value) { return structuredClone(value); }
 
@@ -37,7 +39,7 @@ function validateWorld(world, allWorlds, { questIds = null } = {}) {
     if (Array.isArray(collision) && collision[Number(portal.y)]?.[Number(portal.x)] === 2) errors.push(`portal ${portal.id || ''} nằm trên ô bị chặn`);
     if (portal.requiredQuestId != null && portal.requiredQuestId !== '') {
       if (!/^[a-z0-9_-]{1,64}$/.test(String(portal.requiredQuestId))) errors.push(`portal ${portal.id || ''} có requiredQuestId không hợp lệ`);
-      else if (questIds && !questIds.has(String(portal.requiredQuestId))) errors.push(`portal ${portal.id || ''} yêu cầu nhiệm vụ không tồn tại: ${portal.requiredQuestId}`);
+      else if (questIds && !questIds.has(String(portal.requiredQuestId))) errors.push(`portal ${portal.id || ''} yêu cầu nhiệm vụ không tồn tại, đang tạm tắt hoặc là nhiệm vụ ẩn: ${portal.requiredQuestId}`);
     }
     if (portal.lockedMessage != null && (typeof portal.lockedMessage !== 'string' || portal.lockedMessage.length > 200)) errors.push(`portal ${portal.id || ''} có lockedMessage không hợp lệ (tối đa 200 ký tự)`);
     const targetCode = portal.toMap || portal.denMap;
@@ -84,7 +86,40 @@ function validateWorld(world, allWorlds, { questIds = null } = {}) {
 }
 
 function createAdminWorldService({ store, world, quests = null, onWorldChange = () => {} }) {
-  const validateDoc = (document) => validateWorld(document, world.listAdminWorlds(), { questIds: quests?.list ? new Set(quests.list().filter((quest) => !quest.hidden).map((quest) => quest.id)) : null });
+  const validateDoc = (document) => validateWorld(document, world.listAdminWorlds(), { questIds: quests?.list ? new Set(quests.list().filter((quest) => !quest.hidden && quest.category !== 'secret').map((quest) => quest.id)) : null });
+  // Gỡ, tắt NPC hoặc hạ bản đồ về nháp không được làm mất NPC đang giao/trả nhiệm vụ (trừ khi map khác còn giữ NPC đó).
+  function strandedQuestNpcs(code, next) {
+    const published = next && String(next.status || 'PUBLISHED').toUpperCase() === 'PUBLISHED';
+    const kept = new Set(published ? (next.npcs || []).filter(canHoldQuests).map((npc) => npc.id) : []);
+    const lost = (world.getByCode?.(code)?.npcs || []).filter((npc) => canHoldQuests(npc) && !kept.has(npc.id));
+    if (!lost.length || !quests?.list) return [];
+    const definitions = quests.list();
+    const elsewhere = npcDirectory({
+      listSummaries: () => (world.listSummaries?.() || []).filter((entry) => entry.code !== code),
+      getByCode: (other) => world.getByCode(other),
+    });
+    return lost.filter((npc) => !elsewhere.has(npc.id)).flatMap((npc) => {
+      const quest = definitions.find((entry) => entry.giverNpcId === npc.id || entry.turnInNpcId === npc.id);
+      return quest ? [`NPC ${npc.name || npc.id} đang giao/trả nhiệm vụ "${quest.title}", hãy đổi NPC trong Quest Studio trước`] : [];
+    });
+  }
+  // Cổng hoặc vị trí NPC mới không được khiến nhiệm vụ nào kẹt sau chính cổng của nó.
+  function lockedByChange(documents) {
+    if (!quests?.list) return [];
+    const maps = (world.listSummaries?.() || []).map((entry) => world.getByCode(entry.code)).filter(Boolean);
+    const changed = new Map(documents.map((entry) => [entry.code, entry]));
+    const next = [...maps.filter((map) => !changed.has(map.code)), ...documents.filter((entry) => String(entry.status || 'PUBLISHED').toUpperCase() === 'PUBLISHED')];
+    const definitions = quests.list();
+    const before = lockedQuestNpcs(definitions, maps, PROGRESSION_GATES);
+    return [...lockedQuestNpcs(definitions, next, PROGRESSION_GATES)].filter(([id]) => !before.has(id)).map(([, problem]) => problem);
+  }
+  function assertValid(document, status, message) {
+    const validation = validateDoc(document);
+    validation.errors.push(...strandedQuestNpcs(document.code, document), ...lockedByChange([document]));
+    validation.valid = validation.errors.length === 0;
+    if (!validation.valid) throw new DomainError('WORLD_INVALID', message, status, validation);
+    return validation;
+  }
   function notifyWorldChange(code, document) {
     try { onWorldChange(code, document); }
     catch { process.stderr.write('{"level":"error","event":"world_notification_failed"}\n'); }
@@ -125,8 +160,7 @@ function createAdminWorldService({ store, world, quests = null, onWorldChange = 
     const before = findRaw(code);
     if (input.code != null && String(input.code).toLowerCase() !== code) throw new DomainError('WORLD_CODE_IMMUTABLE', 'Không thể đổi code bản đồ qua endpoint cập nhật', 400);
     const document = { ...before, ...input, code, id: before.id || code, version: Number(before.version || 0) + 1 };
-    const validation = validateDoc(document);
-    if (!validation.valid) throw new DomainError('WORLD_INVALID', 'Bản đồ không hợp lệ', 400, validation);
+    assertValid(document, 400, 'Bản đồ không hợp lệ');
     return (await persist(actorId, [document], 'WORLD_UPDATE', req))[0];
   }
 
@@ -136,8 +170,7 @@ function createAdminWorldService({ store, world, quests = null, onWorldChange = 
 
   async function publish(code, actorId, req) {
     const document = findRaw(code);
-    const validation = validateDoc(document);
-    if (!validation.valid) throw new DomainError('WORLD_INVALID', 'Không thể publish bản đồ chưa hợp lệ', 409, validation);
+    const validation = assertValid({ ...document, status: 'PUBLISHED' }, 409, 'Không thể publish bản đồ chưa hợp lệ');
     const saved = (await persist(actorId, [{ ...document, status: 'PUBLISHED', version: Number(document.version || 0) + 1 }], 'WORLD_PUBLISH', req))[0];
     return { world: saved, validation };
   }
@@ -149,6 +182,8 @@ function createAdminWorldService({ store, world, quests = null, onWorldChange = 
     }
     const incoming = world.listAdminWorlds().filter((entry) => entry.code !== code && (entry.portals || []).some((portal) => (portal.toMap || portal.denMap) === code));
     if (incoming.length) throw new DomainError('WORLD_IN_USE', 'Không thể xóa map đang được portal khác tham chiếu', 409, { worlds: incoming.map((entry) => entry.code) });
+    const stranded = strandedQuestNpcs(code, null);
+    if (stranded.length) throw new DomainError('WORLD_IN_USE', stranded[0], 409, { errors: stranded });
     await store.deleteAdminWorld(actorId, code, req?.requestId || req?.get?.('x-request-id') || null);
     world.removeWorld(code);
     notifyWorldChange(code, null);
@@ -187,6 +222,8 @@ function createAdminWorldService({ store, world, quests = null, onWorldChange = 
       const validation = validateDoc(document);
       if (!validation.valid) throw new DomainError('WORLD_INVALID', 'Portal làm bản đồ không hợp lệ', 409, validation);
     }
+    const locked = lockedByChange(updates);
+    if (locked.length) throw new DomainError('WORLD_INVALID', locked[0], 409, { errors: locked });
     const saved = await persist(actorId, updates, 'PORTAL_LINK', req);
     return { source: sourcePortal, reverse, sourceVersion: saved.find((entry) => entry.code === source.code)?.version, targetVersion: input.twoWay ? saved.find((entry) => entry.code === target.code)?.version : null };
   }

@@ -703,7 +703,7 @@ function createMysqlStore(config) {
     return context;
   }
 
-  async function questSnapshotWith(connection, playerId, definitions, combatPowerOf = null) {
+  async function questSnapshotWith(connection, playerId, definitions, combatPowerOf = null, revealNpcId = null) {
     await ensureQuestState(connection, playerId, definitions);
     const [[meta]] = await connection.query('SELECT revision, tracked_id AS trackedId FROM player_quest_meta WHERE player_id = ? LIMIT 1', [playerId]);
     const [states] = await connection.execute('SELECT quest_id AS questId, status, progress FROM player_quests WHERE player_id = ?', [playerId]);
@@ -716,20 +716,20 @@ function createMysqlStore(config) {
       const safePower = combatPowerOf && ((player) => { try { return combatPowerOf(player); } catch { return 0; } });
       context = await requirementContext(connection, playerId, offered, safePower);
     }
-    return makeSnapshot(meta, states, definitions, context.realmRank || 0, context);
+    return makeSnapshot(meta, states, definitions, context.realmRank || 0, { ...context, revealNpcId });
   }
 
   function questRealmRank(realmCode) {
     return Number(activeRealms().find((realm) => realm.code === realmCode)?.stt || 0);
   }
 
-  async function questSnapshot(userId, definitions, combatPowerOf = null) {
+  async function questSnapshot(userId, definitions, combatPowerOf = null, revealNpcId = null) {
     return withConnection(async (connection) => {
       await connection.beginTransaction();
       try {
         const [[player]] = await connection.query('SELECT id FROM players WHERE user_id = ? LIMIT 1', [userId]);
         if (!player) throw new DomainError('PLAYER_NOT_FOUND', 'Chưa tạo nhân vật', 404);
-        const snapshot = await questSnapshotWith(connection, player.id, definitions, combatPowerOf);
+        const snapshot = await questSnapshotWith(connection, player.id, definitions, combatPowerOf, revealNpcId);
         await connection.commit();
         return snapshot;
       } catch (error) { await connection.rollback(); throw error; }
@@ -872,8 +872,8 @@ function createMysqlStore(config) {
       await ensureQuestState(connection, player.id, definitions);
       const [[quest]] = await connection.query('SELECT status, progress FROM player_quests WHERE player_id = ? AND quest_id = ? FOR UPDATE', [player.id, questId]);
       const [[meta]] = await connection.query('SELECT revision, tracked_id AS trackedId FROM player_quest_meta WHERE player_id = ? FOR UPDATE', [player.id]);
-      // Nhiệm vụ đã ẩn: không nhận mới được, người nhận từ trước vẫn làm và lĩnh thưởng.
-      if (definition.hidden && quest.status === 'available') throw new DomainError('QUEST_NOT_FOUND', 'Nhiệm vụ không tồn tại', 404);
+      // Nhiệm vụ tạm tắt: không nhận mới được, người nhận từ trước vẫn làm và lĩnh thưởng.
+      if ((definition.hidden || (definition.category === 'secret' && action !== 'accept')) && quest.status === 'available') throw new DomainError('QUEST_NOT_FOUND', 'Nhiệm vụ không tồn tại', 404);
       let rewards = [];
       let grantedItems = [];
       let paid = false;
