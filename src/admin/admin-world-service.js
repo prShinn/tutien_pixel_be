@@ -84,7 +84,7 @@ function validateWorld(world, allWorlds, { questIds = null } = {}) {
 }
 
 function createAdminWorldService({ store, world, quests = null, onWorldChange = () => {} }) {
-  const validateDoc = (document) => validateWorld(document, world.listAdminWorlds(), { questIds: quests?.list ? new Set(quests.list().map((quest) => quest.id)) : null });
+  const validateDoc = (document) => validateWorld(document, world.listAdminWorlds(), { questIds: quests?.list ? new Set(quests.list().filter((quest) => !quest.hidden).map((quest) => quest.id)) : null });
   function notifyWorldChange(code, document) {
     try { onWorldChange(code, document); }
     catch { process.stderr.write('{"level":"error","event":"world_notification_failed"}\n'); }

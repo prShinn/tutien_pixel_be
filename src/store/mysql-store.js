@@ -5,7 +5,10 @@ const { matchesRoot } = require('../skills/skill-loadout');
 const crypto = require('node:crypto');
 const { DomainError, publicPlayer } = require('../domain');
 const { combatPower, deriveStats, resolvePassiveModifiers, effectiveMaxVitals, calcDeathXuPenalty, resolveBreakthroughPillRate, calcBreakthroughFailurePenalty, calcBreakthroughRegression, calcEquipmentSellPrice, BALANCE, getVnDateString } = require('../data/balance');
+const { scaleQuestReward, scaleReward } = require('../data/role-balance');
 const { items: itemCatalog, skills: skillCatalog, realms: realmCatalog } = require('../data/mock-data');
+const { QUEST_DEFINITIONS, makeSnapshot } = require('../quests/quest-catalog');
+const { checkRequirements } = require('../quests/quest-requirements');
 
 function canonicalJsonValue(value) {
   if (Array.isArray(value)) return value.map(canonicalJsonValue);
@@ -430,6 +433,23 @@ function createMysqlStore(config) {
     return withConnection(async (connection) => {
       await connection.beginTransaction();
       try {
+        if (collection === 'quests' && !remove) {
+          const [records] = await connection.query(
+            "SELECT record_id AS id, document_json AS data, is_deleted AS deleted FROM admin_content_records WHERE collection_name = 'quests' FOR UPDATE",
+          );
+          const parents = new Map(QUEST_DEFINITIONS.map((quest) => [quest.id, quest.requiresQuestId]));
+          for (const record of records) {
+            if (record.deleted) parents.delete(record.id);
+            else parents.set(record.id, decodeJson(record.data)?.requiresQuestId);
+          }
+          const visited = new Set([recordId]);
+          for (let parent = document.requiresQuestId; parent; parent = parents.get(parent)) {
+            if (visited.has(parent) || !parents.has(parent)) {
+              throw new DomainError('INVALID_QUEST_PREREQUISITE', 'Nhiệm vụ cha không tồn tại hoặc tạo vòng lặp', 400);
+            }
+            visited.add(parent);
+          }
+        }
         const [[prior]] = await connection.query('SELECT document_json AS documentJson, is_deleted AS isDeleted, version FROM admin_content_records WHERE collection_name = ? AND record_id = ? FOR UPDATE', [collection, recordId]);
         if (expectedVersion !== undefined && Number(prior?.version || 0) !== Number(expectedVersion)) {
           throw new DomainError("CONTENT_CONFLICT", "Bản ghi vừa thay đổi. Tải lại trước khi lưu.", 409);
@@ -569,7 +589,7 @@ function createMysqlStore(config) {
     if (nextBalance < 0) {
       throw new DomainError(
         type === 'LINH_THACH' ? 'INSUFFICIENT_LINH_THACH' : 'INSUFFICIENT_FUNDS',
-        type === 'LINH_THACH' ? 'Không đủ linh thạch' : 'Không đủ xu',
+        type === 'LINH_THACH' ? 'Không đủ bạc' : 'Không đủ xu',
         409,
       );
     }
@@ -650,27 +670,66 @@ function createMysqlStore(config) {
     for (const quest of definitions) {
       await connection.execute(
         'INSERT IGNORE INTO player_quests (player_id, quest_id, status, progress) VALUES (?, ?, ?, ?)',
-        [playerId, quest.id, quest.initialStatus, quest.initialProgress],
+        [playerId, quest.id, quest.hidden ? 'available' : quest.initialStatus, quest.initialProgress],
       );
     }
-    await connection.execute('INSERT IGNORE INTO player_quest_meta (player_id, revision, tracked_id) VALUES (?, 0, ?)', [playerId, definitions.find((quest) => quest.initialStatus === 'active')?.id || null]);
+    await connection.execute('INSERT IGNORE INTO player_quest_meta (player_id, revision, tracked_id) VALUES (?, 0, ?)', [playerId, definitions.find((quest) => !quest.hidden && quest.initialStatus === 'active')?.id || null]);
   }
 
-  async function questSnapshotWith(connection, playerId, definitions) {
+  // Chỉ đọc những số liệu mà các điều kiện đang xét thực sự cần (lực chiến phải dựng cả nhân vật).
+  async function requirementContext(connection, playerId, quests, combatPowerOf) {
+    const requirements = quests.map((quest) => quest.requirements).filter(Boolean);
+    const [[player]] = await connection.query('SELECT user_id AS userId, realm_code AS realmCode FROM players WHERE id = ?', [playerId]);
+    const context = {
+      realmRank: questRealmRank(player?.realmCode),
+      realmName: (stt) => activeRealms().find((realm) => Number(realm.stt) === stt)?.tenCanhGioi,
+    };
+    if (requirements.some((entry) => entry.xu)) {
+      const [[wallet]] = await connection.query('SELECT xu FROM wallets WHERE player_id = ? LIMIT 1', [playerId]);
+      context.xu = Number(wallet?.xu || 0);
+    }
+    const codes = [...new Set(requirements.flatMap((entry) => (entry.items || []).map((cost) => cost.itemId)))];
+    if (codes.length) {
+      const [rows] = await connection.execute(
+        `SELECT item_code AS itemCode, quantity FROM inventory_items WHERE player_id = ? AND item_code IN (${codes.map(() => '?').join(', ')})`,
+        [playerId, ...codes],
+      );
+      context.itemCounts = new Map();
+      for (const row of rows) context.itemCounts.set(row.itemCode, (context.itemCounts.get(row.itemCode) || 0) + Number(row.quantity));
+    }
+    if (combatPowerOf && requirements.some((entry) => entry.minCombatPower)) {
+      context.combatPower = Number(combatPowerOf(await snapshotWith(connection, player.userId)) || 0);
+    }
+    return context;
+  }
+
+  async function questSnapshotWith(connection, playerId, definitions, combatPowerOf = null) {
     await ensureQuestState(connection, playerId, definitions);
     const [[meta]] = await connection.query('SELECT revision, tracked_id AS trackedId FROM player_quest_meta WHERE player_id = ? LIMIT 1', [playerId]);
     const [states] = await connection.execute('SELECT quest_id AS questId, status, progress FROM player_quests WHERE player_id = ?', [playerId]);
-    const { makeSnapshot } = require('../quests/quest-catalog');
-    return makeSnapshot(meta, states, definitions);
+    const statusOf = new Map(states.map((state) => [state.questId, state.status]));
+    const offered = definitions.filter((quest) => quest.requirements && !quest.hidden && statusOf.get(quest.id) === 'available'
+      && (!quest.requiresQuestId || statusOf.get(quest.requiresQuestId) === 'completed'));
+    let context = {};
+    if (offered.length || definitions.some((quest) => quest.eventType === 'reach_realm')) {
+      // Lỗi dựng nhân vật chỉ làm lực chiến hiện 0, không được làm mất tiến độ vừa ghi trong cùng transaction.
+      const safePower = combatPowerOf && ((player) => { try { return combatPowerOf(player); } catch { return 0; } });
+      context = await requirementContext(connection, playerId, offered, safePower);
+    }
+    return makeSnapshot(meta, states, definitions, context.realmRank || 0, context);
   }
 
-  async function questSnapshot(userId, definitions) {
+  function questRealmRank(realmCode) {
+    return Number(activeRealms().find((realm) => realm.code === realmCode)?.stt || 0);
+  }
+
+  async function questSnapshot(userId, definitions, combatPowerOf = null) {
     return withConnection(async (connection) => {
       await connection.beginTransaction();
       try {
         const [[player]] = await connection.query('SELECT id FROM players WHERE user_id = ? LIMIT 1', [userId]);
         if (!player) throw new DomainError('PLAYER_NOT_FOUND', 'Chưa tạo nhân vật', 404);
-        const snapshot = await questSnapshotWith(connection, player.id, definitions);
+        const snapshot = await questSnapshotWith(connection, player.id, definitions, combatPowerOf);
         await connection.commit();
         return snapshot;
       } catch (error) { await connection.rollback(); throw error; }
@@ -739,7 +798,73 @@ function createMysqlStore(config) {
     });
   }
 
-  async function questAction(userId, requestId, questId, action, definitions, items) {
+  async function consumeQuestItems(connection, playerId, itemCode, quantity, message) {
+    const [stacks] = await connection.execute(
+      'SELECT id, quantity FROM inventory_items WHERE player_id = ? AND item_code = ? ORDER BY slot, id FOR UPDATE',
+      [playerId, itemCode],
+    );
+    let remaining = quantity;
+    if (stacks.reduce((total, stack) => total + Number(stack.quantity), 0) < remaining) {
+      throw new DomainError('QUEST_ITEMS_MISSING', message, 409);
+    }
+    for (const stack of stacks) {
+      if (remaining === 0) break;
+      const take = Math.min(remaining, Number(stack.quantity));
+      if (take === Number(stack.quantity)) {
+        await connection.execute('DELETE FROM inventory_items WHERE id = ?', [stack.id]);
+      } else {
+        await connection.execute('UPDATE inventory_items SET quantity = quantity - ?, version = version + 1 WHERE id = ?', [take, stack.id]);
+      }
+      remaining -= take;
+    }
+  }
+
+  // Kiểm đủ mọi điều kiện rồi mới thu phí; lỗi giữa chừng thì transaction hoàn lại toàn bộ.
+  async function payQuestRequirements(connection, playerId, requestId, definition, combatPowerOf) {
+    const requirements = definition.requirements;
+    if (!requirements) return false;
+    const context = await requirementContext(connection, playerId, [definition], combatPowerOf);
+    const unmet = checkRequirements(requirements, context).filter((check) => !check.met);
+    if (unmet.length) throw new DomainError('QUEST_REQUIREMENT_UNMET', `Chưa đủ điều kiện: ${unmet.map((check) => check.label).join('; ')}`, 409);
+    if (requirements.xu) {
+      await adjustWalletBalance(connection, {
+        playerId,
+        currencyType: 'XU',
+        delta: -requirements.xu,
+        reason: 'QUEST_COST',
+        idempotencyKey: requestId,
+        referenceType: 'QUEST',
+        referenceId: definition.id,
+      });
+    }
+    for (const cost of requirements.items || []) {
+      await consumeQuestItems(connection, playerId, cost.itemId, cost.amount, `Túi đồ không đủ ${cost.name || cost.itemId} để nhận nhiệm vụ`);
+    }
+    return Boolean(requirements.xu || requirements.items?.length);
+  }
+
+  async function questPlayerSummary(connection, playerId) {
+    const [[wallet]] = await connection.query('SELECT xu FROM wallets WHERE player_id = ? LIMIT 1', [playerId]);
+    const [inventory] = await connection.execute('SELECT id, item_code AS itemCode, quantity AS count, slot FROM inventory_items WHERE player_id = ? ORDER BY slot', [playerId]);
+    const [rawInstInventory] = await connection.execute(
+      "SELECT id, item_code AS itemCode, inventory_slot AS slot, rarity, enhance_level AS enhanceLevel, has_luck AS hasLuck, exl_options_json AS exlOptionsJson FROM item_instances WHERE owner_player_id = ? AND location = 'INVENTORY'",
+      [playerId],
+    );
+    const instanceInventory = Array.isArray(rawInstInventory) ? rawInstInventory : [];
+    const [[progression]] = await connection.query('SELECT tu_vi AS tuVi FROM players WHERE id = ? LIMIT 1', [playerId]);
+    const combined = [
+      ...inventory.map((entry) => ({ id: entry.itemCode, itemCode: entry.itemCode, count: entry.count, quantity: entry.count, slot: entry.slot, instanceId: entry.id })),
+      ...instanceInventory.map((entry) => ({
+        id: entry.itemCode, itemCode: entry.itemCode, count: 1, quantity: 1, slot: entry.slot ?? 0,
+        instanceId: entry.id, isInstance: true, rarity: entry.rarity || 'NORMAL',
+        enhanceLevel: Number(entry.enhanceLevel || 0), hasLuck: Boolean(entry.hasLuck),
+        exlOptions: parseExlOptions(entry.exlOptionsJson),
+      })),
+    ].sort((a, b) => (a.slot - b.slot) || String(a.instanceId).localeCompare(String(b.instanceId)));
+    return { xu: wallet.xu, tuViHienTai: progression.tuVi, inventory: combined };
+  }
+
+  async function questAction(userId, requestId, questId, action, definitions, items, rewardRatesFor = null, combatPowerOf = null) {
     const intent = { operation: `QUEST_${action.toUpperCase()}`, questId };
     return playerMutation(userId, requestId, intent, async (connection, player) => {
       const definition = definitions.find((quest) => quest.id === questId);
@@ -747,27 +872,45 @@ function createMysqlStore(config) {
       await ensureQuestState(connection, player.id, definitions);
       const [[quest]] = await connection.query('SELECT status, progress FROM player_quests WHERE player_id = ? AND quest_id = ? FOR UPDATE', [player.id, questId]);
       const [[meta]] = await connection.query('SELECT revision, tracked_id AS trackedId FROM player_quest_meta WHERE player_id = ? FOR UPDATE', [player.id]);
+      // Nhiệm vụ đã ẩn: không nhận mới được, người nhận từ trước vẫn làm và lĩnh thưởng.
+      if (definition.hidden && quest.status === 'available') throw new DomainError('QUEST_NOT_FOUND', 'Nhiệm vụ không tồn tại', 404);
       let rewards = [];
       let grantedItems = [];
+      let paid = false;
+      const realmObjective = definition.eventType === 'reach_realm';
+      const realmRank = questRealmRank(player.realmCode);
+      const realmMet = realmObjective && realmRank >= definition.target;
+      const tracked = meta.trackedId && definitions.find((entry) => entry.id === meta.trackedId);
+      const trackedRealmMet = tracked?.eventType === 'reach_realm' && realmRank >= tracked.target;
+
+      if (definition.requiresQuestId && quest.status !== 'completed') {
+        const [[prerequisite]] = await connection.query(
+          'SELECT status FROM player_quests WHERE player_id = ? AND quest_id = ? FOR UPDATE',
+          [player.id, definition.requiresQuestId],
+        );
+        if (prerequisite?.status !== 'completed') throw new DomainError('QUEST_LOCKED', 'Hoàn thành nhiệm vụ trước để mở khóa', 409);
+      }
 
       if (action === 'accept') {
         if (quest.status !== 'available') throw new DomainError('QUEST_NOT_AVAILABLE', 'Nhiệm vụ này không thể nhận', 409);
-        if (definition.requiresQuestId) {
-          const [[prerequisite]] = await connection.query(
-            'SELECT status FROM player_quests WHERE player_id = ? AND quest_id = ? FOR UPDATE',
-            [player.id, definition.requiresQuestId],
-          );
-          if (prerequisite?.status !== 'completed') throw new DomainError('QUEST_LOCKED', 'Hoàn thành nhiệm vụ trước để mở khóa', 409);
-        }
+        paid = await payQuestRequirements(connection, player.id, requestId, definition, combatPowerOf);
         const status = definition.target === 0 ? 'ready' : 'active';
         await connection.execute('UPDATE player_quests SET status = ?, version = version + 1 WHERE player_id = ? AND quest_id = ?', [status, player.id, questId]);
-        if (!meta.trackedId && status === 'active') meta.trackedId = questId;
+        if ((!meta.trackedId || trackedRealmMet) && status === 'active' && !realmMet) meta.trackedId = questId;
       } else if (action === 'track') {
-        if (quest.status !== 'active') throw new DomainError('QUEST_NOT_ACTIVE', 'Chỉ có thể theo dõi nhiệm vụ đang làm', 409);
+        if (quest.status !== 'active' || realmMet) throw new DomainError('QUEST_NOT_ACTIVE', 'Chỉ có thể theo dõi nhiệm vụ đang làm', 409);
         meta.trackedId = meta.trackedId === questId ? null : questId;
       } else if (action === 'claim') {
-        if (quest.status !== 'ready') throw new DomainError('QUEST_NOT_READY', 'Chưa đủ điều kiện nhận thưởng', 409);
-        rewards = definition.rewards.map((reward) => ({ ...reward }));
+        const ready = realmObjective ? realmMet && ['active', 'ready'].includes(quest.status) : quest.status === 'ready';
+        if (!ready) throw new DomainError('QUEST_NOT_READY', 'Chưa đủ điều kiện nhận thưởng', 409);
+        if (definition.eventType === 'collect_item' && definition.turnInItems) {
+          await consumeQuestItems(connection, player.id, definition.targetItemId, definition.target, 'Túi đồ không đủ vật phẩm để giao nhiệm vụ');
+        }
+        // Hệ số theo nghề đọc từ DB trong transaction; số thực nhận được lưu cùng kết quả nên gửi lại không tính lại.
+        const rates = rewardRatesFor?.(player.profession);
+        rewards = definition.rewards.map((reward) => (rates && (reward.type === 'xu' || reward.type === 'tuVi')
+          ? scaleQuestReward(reward, rates[reward.type])
+          : { ...reward }));
         const xu = rewards.filter((reward) => reward.type === 'xu').reduce((sum, reward) => sum + reward.amount, 0);
         const tuVi = rewards.filter((reward) => reward.type === 'tuVi').reduce((sum, reward) => sum + reward.amount, 0);
         if (xu > 0) {
@@ -783,7 +926,7 @@ function createMysqlStore(config) {
         }
         grantedItems = await grantQuestItems(connection, player.id, rewards, items, getInventoryCapacity(player));
         if (tuVi > 0) await connection.execute('UPDATE players SET tu_vi = tu_vi + ? WHERE id = ?', [tuVi, player.id]);
-        await connection.execute('UPDATE player_quests SET status = ?, version = version + 1 WHERE player_id = ? AND quest_id = ?', ['completed', player.id, questId]);
+        await connection.execute('UPDATE player_quests SET status = ?, progress = ?, version = version + 1 WHERE player_id = ? AND quest_id = ?', ['completed', realmObjective ? definition.target : quest.progress, player.id, questId]);
         if (meta.trackedId === questId) {
           const [[next]] = await connection.query('SELECT quest_id AS questId FROM player_quests WHERE player_id = ? AND status = ? AND quest_id <> ? ORDER BY quest_id LIMIT 1', [player.id, 'active', questId]);
           meta.trackedId = next?.questId || null;
@@ -793,40 +936,28 @@ function createMysqlStore(config) {
       }
 
       await connection.execute('UPDATE player_quest_meta SET revision = revision + 1, tracked_id = ? WHERE player_id = ?', [meta.trackedId, player.id]);
-      const snapshot = await questSnapshotWith(connection, player.id, definitions);
-      if (action !== 'claim') return { ok: true, ...snapshot };
-      const [[wallet]] = await connection.query('SELECT xu FROM wallets WHERE player_id = ? LIMIT 1', [player.id]);
-      const [inventory] = await connection.execute('SELECT id, item_code AS itemCode, quantity AS count, slot FROM inventory_items WHERE player_id = ? ORDER BY slot', [player.id]);
-      const [rawInstInventory] = await connection.execute(
-        "SELECT id, item_code AS itemCode, inventory_slot AS slot, rarity, enhance_level AS enhanceLevel, has_luck AS hasLuck, exl_options_json AS exlOptionsJson FROM item_instances WHERE owner_player_id = ? AND location = 'INVENTORY' ORDER BY inventory_slot, id",
-        [player.id],
-      );
-      const instanceInventory = Array.isArray(rawInstInventory) ? rawInstInventory : [];
-      const [[progression]] = await connection.query('SELECT tu_vi AS tuVi FROM players WHERE id = ? LIMIT 1', [player.id]);
-      const combinedInventory = [
-        ...inventory.map((entry) => ({ id: entry.itemCode, itemCode: entry.itemCode, count: entry.count, quantity: entry.count, slot: entry.slot, instanceId: entry.id })),
-        ...instanceInventory.map((entry) => ({
-          id: entry.itemCode, itemCode: entry.itemCode, count: 1, quantity: 1, slot: entry.slot ?? 0,
-          instanceId: entry.id, isInstance: true, rarity: entry.rarity || 'NORMAL',
-          enhanceLevel: Number(entry.enhanceLevel || 0), hasLuck: Boolean(entry.hasLuck),
-          exlOptions: parseExlOptions(entry.exlOptionsJson),
-        })),
-      ].sort((a, b) => (a.slot - b.slot) || String(a.instanceId).localeCompare(String(b.instanceId)));
+      const snapshot = await questSnapshotWith(connection, player.id, definitions, combatPowerOf);
+      if (action !== 'claim') return paid ? { ok: true, ...snapshot, player: await questPlayerSummary(connection, player.id) } : { ok: true, ...snapshot };
       return {
         ok: true,
         rewards: rewards.map(({ type, itemId, amount, label }) => ({ type, itemId, amount, label })),
         grantedItems,
         ...snapshot,
-        player: { xu: wallet.xu, tuViHienTai: progression.tuVi, inventory: combinedInventory },
+        player: await questPlayerSummary(connection, player.id),
       };
     });
   }
 
-  async function applyQuestEvent(userId, eventId, event, definitions) {
+  async function applyQuestEvent(userId, eventId, event, definitions, combatPowerOf = null) {
     const intent = { operation: 'QUEST_EVENT', eventId };
     return playerMutation(userId, eventId, intent, async (connection, player) => {
       await ensureQuestState(connection, player.id, definitions);
       const [[meta]] = await connection.query('SELECT revision, tracked_id AS trackedId FROM player_quest_meta WHERE player_id = ? FOR UPDATE', [player.id]);
+      const [states] = await connection.execute(
+        "SELECT quest_id AS questId, status, progress FROM player_quests WHERE player_id = ? AND status IN ('active', 'completed')",
+        [player.id],
+      );
+      const statesById = new Map(states.map((state) => [state.questId, state]));
       const amount = Math.max(1, Math.min(99, Math.floor(Number(event.count) || 1)));
       let changed = false;
       for (const definition of definitions) {
@@ -834,8 +965,9 @@ function createMysqlStore(config) {
             || (definition.targetItemId && definition.targetItemId !== String(event.itemId || ''))
             || (definition.targetMonsterId && definition.targetMonsterId !== String(event.monsterId || ''))
             || (definition.targetMapCode && definition.targetMapCode !== String(event.mapCode || ''))) continue;
-        const [[quest]] = await connection.query('SELECT status, progress FROM player_quests WHERE player_id = ? AND quest_id = ? FOR UPDATE', [player.id, definition.id]);
-        if (quest.status !== 'active') continue;
+        const quest = statesById.get(definition.id);
+        if (quest?.status !== 'active'
+            || (definition.requiresQuestId && statesById.get(definition.requiresQuestId)?.status !== 'completed')) continue;
         const progress = Math.min(definition.target, quest.progress + amount);
         const status = progress >= definition.target ? 'ready' : 'active';
         await connection.execute('UPDATE player_quests SET progress = ?, status = ?, version = version + 1 WHERE player_id = ? AND quest_id = ?', [progress, status, player.id, definition.id]);
@@ -846,7 +978,9 @@ function createMysqlStore(config) {
         changed = true;
       }
       if (changed) await connection.execute('UPDATE player_quest_meta SET revision = revision + 1, tracked_id = ? WHERE player_id = ?', [meta.trackedId, player.id]);
-      return changed ? { changed: true, ...(await questSnapshotWith(connection, player.id, definitions)) } : { changed: false, ...(await questSnapshotWith(connection, player.id, definitions)) };
+      // Đa số lần diệt quái không đổi tiến độ: không dựng snapshot (và lực chiến) khi client không cần.
+      if (!changed) return { changed: false };
+      return { changed: true, ...(await questSnapshotWith(connection, player.id, definitions, combatPowerOf)) };
     });
   }
 
@@ -1172,7 +1306,7 @@ function createMysqlStore(config) {
     });
   }
 
-  async function useInventoryItem(userId, requestId, itemCode, operation, effect, quantity = 1) {
+  async function useInventoryItem(userId, requestId, itemCode, operation, effect, quantity = 1, rewardRatesFor = null) {
     const useCount = effect?.kind === 'cultivation' ? Math.max(1, Math.floor(Number(quantity) || 1)) : 1;
     return withConnection(async (connection) => {
       await connection.beginTransaction();
@@ -1206,8 +1340,9 @@ function createMysqlStore(config) {
         const next = { ...player, inventoryCapacity: getInventoryCapacity(player) };
         let result;
         if (effect.kind === 'cultivation') {
-          next.tuVi += effect.amount * useCount;
-          result = { type: 'cultivation_absorbed', itemId: itemCode, amount: effect.amount * useCount, count: useCount, hp: 0, mp: 0, stat: null };
+          const gained = scaleReward(effect.amount * useCount, rewardRatesFor?.(player.profession)?.tuVi ?? 1);
+          next.tuVi += gained;
+          result = { type: 'cultivation_absorbed', itemId: itemCode, amount: gained, count: useCount, hp: 0, mp: 0, stat: null };
         } else if (effect.kind === 'root_cultivation') {
           const gain = Math.min(effect.amount, Math.max(0, effect.cap - next.tuViLinhCan));
           if (gain <= 0) throw new DomainError('ROOT_CULTIVATION_CAPPED', 'Tu vi linh căn đã đạt giới hạn vật phẩm', 409);
@@ -2018,7 +2153,7 @@ function createMysqlStore(config) {
           throw new DomainError('INSUFFICIENT_XU', 'Không đủ Xu để luyện đan', 409);
         }
         if (Number(wallet?.linhThach || 0) < costLinhThach) {
-          throw new DomainError('INSUFFICIENT_LINH_THACH', 'Không đủ Linh Thạch để luyện đan', 409);
+          throw new DomainError('INSUFFICIENT_LINH_THACH', 'Không đủ Bạc để luyện đan', 409);
         }
 
         const [invRows] = await connection.query(
@@ -2042,7 +2177,7 @@ function createMysqlStore(config) {
           }
         }
         if (missing.length) {
-          throw new DomainError('INSUFFICIENT_INGREDIENTS', 'Chưa đủ nguyên liệu hoặc Linh Thạch Nhỏ để luyện đan', 409, { missing });
+          throw new DomainError('INSUFFICIENT_INGREDIENTS', 'Chưa đủ nguyên liệu hoặc Hạ Phẩm Linh Thạch để luyện đan', 409, { missing });
         }
 
         const maxSlots = getInventoryCapacity(player);
@@ -2264,7 +2399,7 @@ function createMysqlStore(config) {
         };
         const plan = enhanceInput.planAttempt({ itemDef, instance: parsedInst, useProtection });
         if (Number(wallet.xu || 0) < plan.costXu) throw new DomainError('INSUFFICIENT_FUNDS', 'Không đủ Xu để cường hóa', 409);
-        if (Number(wallet.linhThach || 0) < plan.costLinhThach) throw new DomainError('INSUFFICIENT_LINH_THACH', 'Không đủ Linh Thạch để cường hóa', 409);
+        if (Number(wallet.linhThach || 0) < plan.costLinhThach) throw new DomainError('INSUFFICIENT_LINH_THACH', 'Không đủ Bạc để cường hóa', 409);
 
         const reqEntries = Object.entries(plan.consumedItems || {})
           .map(([itemCode, quantity]) => ({ itemCode, quantity: Math.max(1, Math.floor(Number(quantity || 1))) }))

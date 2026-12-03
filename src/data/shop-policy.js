@@ -1,7 +1,7 @@
 'use strict';
 
 // Chính sách cửa hàng:
-// - Linh Thạch Nhỏ không bán trong shop (chỉ rơi từ quái/boss).
+// - Hạ Phẩm Linh Thạch không bán trong shop (chỉ rơi từ quái/boss).
 // - Vũ khí bán ở shop chỉ là vũ khí cơ bản (cảnh giới 1, không thuộc linh căn, tổng công kích <= 12).
 //   Vũ khí xịn không bán nữa (giaBan giữ nguyên để bán lại) và được thêm vào bảng rơi của boss.
 const BASIC_WEAPON_MAX_ATTACK = 12;

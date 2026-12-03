@@ -59,7 +59,7 @@ function createMailService({ store, catalog, players }) {
     const linhThach = rawAttachments.linhThach == null ? 0 : Math.floor(Number(rawAttachments.linhThach));
     const tuVi = rawAttachments.tuVi == null ? 0 : Math.floor(Number(rawAttachments.tuVi));
     if (!Number.isSafeInteger(xu) || xu < 0 || xu > 1_000_000) throw new DomainError('INVALID_ATTACHMENT', 'Số lượng xu đính kèm không hợp lệ (0..1,000,000)');
-    if (!Number.isSafeInteger(linhThach) || linhThach < 0 || linhThach > 100_000) throw new DomainError('INVALID_ATTACHMENT', 'Số lượng linh thạch đính kèm không hợp lệ (0..100,000)');
+    if (!Number.isSafeInteger(linhThach) || linhThach < 0 || linhThach > 100_000) throw new DomainError('INVALID_ATTACHMENT', 'Số lượng bạc đính kèm không hợp lệ (0..100,000)');
     if (!Number.isSafeInteger(tuVi) || tuVi < 0 || tuVi > 1_000_000) throw new DomainError('INVALID_ATTACHMENT', 'Số lượng tu vi đính kèm không hợp lệ (0..1,000,000)');
 
     const rawItems = Array.isArray(rawAttachments.items) ? rawAttachments.items : [];

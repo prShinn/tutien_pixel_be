@@ -1,5 +1,7 @@
 const { SKILL_BOOK_CODE, SKILL_BOOK_NAME } = require('../skills/skill-progression');
 
+const { checkRequirements } = require('./quest-requirements');
+
 const skillBookReward = (amount) => ({
   type: 'item', itemId: SKILL_BOOK_CODE, amount, icon: 'icon-talisman', label: `${amount} ${SKILL_BOOK_NAME}`,
 });
@@ -27,13 +29,13 @@ const QUEST_DEFINITIONS = Object.freeze([
     objective: 'Đánh bại yêu thú', target: 5, initialStatus: 'available', initialProgress: 0,
     eventType: 'monster_kill', rewards: [
       { type: 'xu', amount: 80, icon: 'icon-coins', label: '80 Xu' },
-      { type: 'item', itemId: 'STONE_LINH_NHO', amount: 1, icon: 'icon-talisman', label: '1 Linh Thạch Nhỏ' },
+      { type: 'item', itemId: 'STONE_LINH_NHO', amount: 1, icon: 'icon-talisman', label: '1 Hạ Phẩm Linh Thạch' },
     ],
   },
   {
     id: 'spirit-stones', category: 'daily', title: 'Cơ duyên linh thạch', giver: 'Chủ Tiệm',
     location: 'Bình Nguyên Hoang Dã', summary: 'Thu thập chiến lợi phẩm rơi trên đường để đổi lấy tài nguyên tu luyện.',
-    objective: 'Nhặt linh thạch nhỏ', target: 3, initialStatus: 'available', initialProgress: 0,
+    objective: 'Nhặt linh thạch hạ phẩm', target: 3, initialStatus: 'available', initialProgress: 0,
     eventType: 'collect_item', targetItemId: 'STONE_LINH_NHO', rewards: [
       { type: 'xu', amount: 60, icon: 'icon-coins', label: '60 Xu' },
       { type: 'item', itemId: 'HUYET_NGOC_NHO', amount: 2, icon: 'icon-potion-hp', label: '2 Huyết Ngọc Nhỏ' },
@@ -49,7 +51,7 @@ const QUEST_DEFINITIONS = Object.freeze([
   {
     id: 'novice-03-spirit-stones', category: 'main', title: 'Linh Thạch Đầu Tiên', giver: 'Vệ Sĩ Tiền Trạm',
     location: 'Bình Nguyên Hoang Dã', summary: 'Nhặt linh thạch do yêu thú đánh rơi để chuẩn bị vào rừng.',
-    objective: 'Thu thập Linh Thạch Nhỏ', target: 3, initialStatus: 'available', initialProgress: 0,
+    objective: 'Thu thập Hạ Phẩm Linh Thạch', target: 3, initialStatus: 'available', initialProgress: 0,
     eventType: 'collect_item', targetItemId: 'STONE_LINH_NHO', targetMapCode: 'binh_nguyen', requiresQuestId: 'novice-02-plain-wolves',
     rewards: [skillBookReward(1), { type: 'xu', amount: 60, icon: 'icon-coins', label: '60 Xu' }, { type: 'tuVi', amount: 90, icon: 'icon-lotus', label: '90 Tu Vi' }],
   },
@@ -118,21 +120,40 @@ const QUEST_DEFINITIONS = Object.freeze([
   },
 ]);
 
-function makeSnapshot(meta, states, definitions = QUEST_DEFINITIONS) {
+// Cổng bản đồ khóa theo nhiệm vụ khi portal không tự cấu hình.
+const PROGRESSION_GATES = Object.freeze({
+  thanh_van_son_coc: Object.freeze({ questId: 'novice-06-forest-herbs', statuses: ['completed'], message: 'Hãy hoàn thành hành trình hái linh thảo ở Rừng Rậm trước.' }),
+  bach_van_son: Object.freeze({ questId: 'novice-12-gate-boss', statuses: ['ready', 'completed'], message: 'Cửa ải chưa mở. Hãy đánh bại Trấn Quan Tân Thủ trước.' }),
+});
+
+// Ẩn chỉ chặn người chưa nhận: ai đã nhận (đã trả phí), chờ thưởng hoặc đã xong vẫn thấy nhiệm vụ.
+const isVisibleQuest = (definition, state) => !definition.hidden || ['active', 'ready', 'completed'].includes(state?.status);
+
+function makeSnapshot(meta, states, definitions = QUEST_DEFINITIONS, realmRank = 0, requirementContext = {}) {
+  const statesById = new Map(states.map((state) => [state.questId, state]));
+  const definitionsById = new Map(definitions.map((definition) => [definition.id, definition]));
+  const tracked = definitionsById.get(meta?.trackedId);
+  const trackedRealmMet = tracked?.eventType === 'reach_realm' && realmRank >= tracked.target;
+  const trackedLocked = tracked?.requiresQuestId && statesById.get(tracked.requiresQuestId)?.status !== 'completed';
   return {
     revision: Number(meta?.revision || 0),
-    trackedId: meta?.trackedId || null,
-    quests: definitions.map((definition) => {
-      const state = states.find((entry) => entry.questId === definition.id);
+    trackedId: trackedRealmMet || trackedLocked || (tracked && !isVisibleQuest(tracked, statesById.get(tracked.id))) ? null : meta?.trackedId || null,
+    quests: definitions.filter((definition) => isVisibleQuest(definition, statesById.get(definition.id))).map((definition) => {
+      const state = statesById.get(definition.id);
       const prerequisite = definition.requiresQuestId
-        ? definitions.find((entry) => entry.id === definition.requiresQuestId)
+        ? definitionsById.get(definition.requiresQuestId)
         : null;
       const prerequisiteState = definition.requiresQuestId
-        ? states.find((entry) => entry.questId === definition.requiresQuestId)
+        ? statesById.get(definition.requiresQuestId)
         : null;
       const storedStatus = state?.status || definition.initialStatus;
-      const locked = storedStatus === 'available' && Boolean(definition.requiresQuestId)
+      const locked = storedStatus !== 'completed' && Boolean(definition.requiresQuestId)
         && prerequisiteState?.status !== 'completed';
+      const activeRealmObjective = definition.eventType === 'reach_realm' && ['active', 'ready'].includes(storedStatus);
+      const progress = activeRealmObjective
+        ? Math.min(definition.target, realmRank)
+        : Number(state?.progress ?? definition.initialProgress);
+      const status = activeRealmObjective ? (progress >= definition.target ? 'ready' : 'active') : storedStatus;
       return {
         id: definition.id,
         category: definition.category,
@@ -141,14 +162,16 @@ function makeSnapshot(meta, states, definitions = QUEST_DEFINITIONS) {
         location: definition.location,
         summary: definition.summary,
         objective: definition.objective,
-        progress: Number(state?.progress ?? definition.initialProgress),
+        progress,
         target: definition.target,
-        status: locked ? 'locked' : storedStatus,
+        status: locked ? 'locked' : status,
         requiresQuestTitle: prerequisite?.title || null,
+        chain: definition.chainId ? { id: definition.chainId, name: definition.chainName, step: definition.chainStep } : null,
+        requirements: !locked && status === 'available' ? checkRequirements(definition.requirements, { ...requirementContext, realmRank }) : [],
         rewards: definition.rewards.map(({ icon, label }) => ({ icon, label })),
       };
     }),
   };
 }
 
-module.exports = { QUEST_DEFINITIONS, makeSnapshot };
+module.exports = { QUEST_DEFINITIONS, PROGRESSION_GATES, makeSnapshot };

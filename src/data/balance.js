@@ -108,11 +108,11 @@ const BALANCE = {
     checkinRewards: [
       { day: 1, label: '80 Xu', xu: 80, linhThach: 0, tuVi: 0, items: [] },
       { day: 2, label: '100 Xu + 2 Huyết Ngọc', xu: 100, linhThach: 0, tuVi: 0, items: [{ itemCode: 'HUYET_NGOC_NHO', quantity: 2 }] },
-      { day: 3, label: '10 Linh Thạch + 100 Xu', xu: 100, linhThach: 10, tuVi: 0, items: [] },
-      { day: 4, label: '140 Xu + 2 Linh Thạch Nhỏ', xu: 140, linhThach: 0, tuVi: 0, items: [{ itemCode: 'STONE_LINH_NHO', quantity: 2 }] },
-      { day: 5, label: '15 Linh Thạch + 200 Tu Vi', xu: 0, linhThach: 15, tuVi: 200, items: [] },
+      { day: 3, label: '10 Bạc + 100 Xu', xu: 100, linhThach: 10, tuVi: 0, items: [] },
+      { day: 4, label: '140 Xu + 2 Hạ Phẩm Linh Thạch', xu: 140, linhThach: 0, tuVi: 0, items: [{ itemCode: 'STONE_LINH_NHO', quantity: 2 }] },
+      { day: 5, label: '15 Bạc + 200 Tu Vi', xu: 0, linhThach: 15, tuVi: 200, items: [] },
       { day: 6, label: '220 Xu + 3 Tiểu Hoàn Đan', xu: 220, linhThach: 0, tuVi: 0, items: [{ itemCode: 'POTION_TIEU_HOAN', quantity: 3 }] },
-      { day: 7, label: '50 Linh Thạch + 300 Xu', xu: 300, linhThach: 50, tuVi: 0, items: [] },
+      { day: 7, label: '50 Bạc + 300 Xu', xu: 300, linhThach: 50, tuVi: 0, items: [] },
     ],
   },
   damage: {
@@ -331,7 +331,7 @@ function calcEquipmentSellPrice(baseSellPrice = 0, enhanceLevel = 0, rarity = 'N
 // thuộc tính gốc ra công, `scaling` là phần cộng thêm mỗi đòn. Nhân vật chưa có nghề giữ công thức cũ.
 // Phải khớp PROFESSIONS ở FE (public/js/balance.js).
 const PROFESSIONS = Object.freeze({
-  MELEE: { name: 'Cận chiến', attack: 'pAtk', weights: { str: 4 }, scaling: { str: 1 }, starterWeapon: 'WEAPON_KIEM_GO' },
+  MELEE: { name: 'Kiếm Khách', attack: 'pAtk', weights: { str: 4 }, scaling: { str: 1 }, starterWeapon: 'WEAPON_KIEM_GO' },
   ARCHER: { name: 'Cung thủ', attack: 'pAtk', weights: { agi: 3.2, str: 1 }, scaling: { agi: 0.75, str: 0.25 }, starterWeapon: 'WEAPON_CUNG_GO' },
   MAGE: { name: 'Pháp sư', attack: 'mAtk', weights: { ene: 4 }, scaling: { ene: 1 }, starterWeapon: 'WEAPON_GAY_GO' },
 });

@@ -6,9 +6,9 @@
 // Hình ảnh tái dùng asset của các kỹ năng cũ.
 
 const PROFESSIONS = Object.freeze({
-  MELEE: { name: 'Chiến Binh', weaponKinds: ['blade', 'sword', 'spear'], type: 'PHYS', scalingStat: 'str', lineOfSight: false },
-  ARCHER: { name: 'Cung Thủ', weaponKinds: ['bow', 'crossbow'], type: 'PHYS', scalingStat: 'agi', lineOfSight: true },
-  MAGE: { name: 'Pháp Sư', weaponKinds: ['staff', 'wand', 'book'], type: 'MAGIC', scalingStat: 'ene', lineOfSight: true },
+  MELEE: { name: 'Kiếm Khách', weaponKinds: ['sword'], type: 'PHYS', scalingStat: 'str', lineOfSight: false },
+  ARCHER: { name: 'Cung Thủ', weaponKinds: ['bow'], type: 'PHYS', scalingStat: 'agi', lineOfSight: true },
+  MAGE: { name: 'Pháp Sư', weaponKinds: ['staff'], type: 'MAGIC', scalingStat: 'ene', lineOfSight: true },
 });
 
 // [code, tên, icon, tier, satThuong, range, dienRong, mp, hồi chiêu (giây), extra]
@@ -17,9 +17,9 @@ const KITS = {
     basic: ['NGU_HANH_MELEE', 'Ngũ Hành Kiếm', '⚔️', 3, 'slash', './assets/skills/bank-v1/ngu_hanh_kich.png'],
     skills: [
       ['CB_LIET_NGUYET', 'Liệt Nguyệt Trảm', '🌙', 1, 1.15, 3, 2, 6, 4, { vfxForm: 'crescent', img: './assets/skills/bank-v1/van_kim_tram.png', moTa: 'Chém vòng cung, quét các mục tiêu quanh đích.' }],
-      ['CB_BACH_BO', 'Bách Bộ Thương', '🔱', 1, 1.3, 5, 0, 6, 4, { vfxForm: 'piercing-thrust', img: './assets/skills/bank-v1/phong_nhan.png', moTa: 'Đâm thẳng từ xa, sát thương đơn mục tiêu cao.' }],
+      ['CB_BACH_BO', 'Bách Bộ Kiếm', '🗡️', 1, 1.3, 5, 0, 6, 4, { vfxForm: 'piercing-thrust', img: './assets/skills/bank-v1/phong_nhan.png', moTa: 'Đâm thẳng từ xa, sát thương đơn mục tiêu cao.' }],
       ['CB_THIET_HO', 'Thiết Hộ Thể', '🛡️', 2, 0, 1, 0, 10, 14, { img: './assets/skills/bank-v1/thiet_ho.png', effect: 'shield', effectVal: 15, thoiGianBuff: 8, moTa: 'Tạo khiên hấp thụ 15% sinh lực tối đa trong 8 giây.' }],
-      ['CB_PHA_GIAP', 'Phá Giáp Kích', '🗡️', 3, 1.35, 3, 0, 10, 8, { vfxForm: 'shatter', img: './assets/skills/bank-v1/pha_giap.png', effect: 'armor_break', effectVal: 1, thoiGianBuff: 3, moTa: 'Đập vỡ giáp, mục tiêu giảm phòng thủ 3 giây.' }],
+      ['CB_PHA_GIAP', 'Phá Giáp Kiếm', '🗡️', 3, 1.35, 3, 0, 10, 8, { vfxForm: 'shatter', img: './assets/skills/bank-v1/pha_giap.png', effect: 'armor_break', effectVal: 1, thoiGianBuff: 3, moTa: 'Đập vỡ giáp, mục tiêu giảm phòng thủ 3 giây.' }],
       ['CB_CHIEN_Y', 'Chiến Ý Bộc Phát', '🔥', 4, 0, 1, 0, 12, 18, { img: './assets/skills/bank-v1/kim_cuong_chien_y.png', effect: 'buff_atk', effectVal: 25, thoiGianBuff: 6, moTa: 'Tăng 25% công kích trong 6 giây.' }],
       ['CB_VAN_KIEM', 'Vạn Kiếm Quy Tông', '🗡️', 5, 1.8, 4, 3, 18, 16, { vfxForm: 'mountain-slam', img: './assets/skills/bank-v1/bach_kiem_tran.png', moTa: 'Tuyệt kỹ: vạn kiếm giáng xuống vùng rộng.' }],
       ['CB_LUOT_BO', 'Lướt Bộ Áp Sát', '💨', 2, 0, 1, 0, 8, 14, { img: './assets/skills/bank-v1/luu_van_khinh_bo.png', effect: 'buff_spd', effectVal: 60, thoiGianBuff: 4, moTa: 'Lướt nhanh, tăng 60% tốc độ di chuyển trong 4 giây để áp sát đối thủ.' }],

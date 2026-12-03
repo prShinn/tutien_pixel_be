@@ -73,9 +73,9 @@ test('any root can equip four skills of its own profession, never another profes
   await assert.rejects(service.equip('u1', { requestId: 'prof-equip-03', skillCodes: ['LOI_KICH'] }), { code: 'SKILL_PROFESSION_MISMATCH' });
 });
 
-test('hammers and maces are retired: not buyable, never dropped, not equippable', async () => {
+test('hammers, maces, blades, spears and crossbows are retired: not buyable, never dropped, not equippable', async () => {
   const retired = catalog.listItems().filter((item) => item.retired).map((item) => item.id).sort();
-  assert.deepEqual(retired, ['THO_WEAPON_DIA_CUI_THUONG', 'WEAPON_BUA_DONG', 'WEAPON_CHUY_SAT']);
+  assert.deepEqual(retired, ['AM_WEAPON_AM_DA_DAO', 'THO_WEAPON_DIA_CUI_THUONG', 'WEAPON_BUA_DONG', 'WEAPON_CHUY_SAT', 'WEAPON_DAO_LIEU_DIEP', 'WEAPON_DAO_SAT', 'WEAPON_NO_CO_QUAN', 'WEAPON_THUONG_TRUC']);
   const shop = createShopService({ store: { buyItem: async () => { throw new Error('must not reach store'); } }, catalog, players: {} });
   await assert.rejects(shop.buy('u1', 'retired-buy-01', 'WEAPON_BUA_DONG', 1), { code: 'ITEM_NOT_BUYABLE' });
 });
@@ -133,3 +133,47 @@ test('Thiên Lôi Ngự Kiếm Quyết only works for a Lôi warrior holding a s
   await assert.rejects(fire.service.equip('u1', { requestId: 'sword-equip-04', skillCodes: [code] }), { code: 'SKILL_ROOT_MISMATCH' });
 });
 
+test('each profession wields exactly one weapon kind: sword, bow, staff', () => {
+  assert.deepEqual([...PROFESSIONS.MELEE.weaponKinds], ['sword']);
+  assert.deepEqual([...PROFESSIONS.ARCHER.weaponKinds], ['bow']);
+  assert.deepEqual([...PROFESSIONS.MAGE.weaponKinds], ['staff']);
+});
+
+function loaderFor({ profession, weapon, unequipError }) {
+  const calls = [];
+  const base = {
+    userId: 'u1', name: 'Cu', linhCan: 'KIM', profession, realmCode: 'LUYEN_THE', realmStage: 1, mapCode: 'start',
+    learnedSkills: [], equippedSkills: [], equipment: weapon ? { weapon } : {}, stats: { str: 5, agi: 5, vit: 5, ene: 5 },
+  };
+  const store = {
+    playerSnapshot: async () => base,
+    async unequipItem(_userId, requestId, slot) {
+      calls.push({ requestId, slot });
+      if (unequipError) throw unequipError;
+      return { player: { ...base, equipment: {} } };
+    },
+  };
+  const world = { getDefault: () => ({ code: 'start' }), getByCode: () => ({ code: 'start' }) };
+  return { players: createPlayerService({ store, catalog, world }), calls };
+}
+
+test('loading a character sends a weapon its profession can no longer wield back to the bag', async () => {
+  for (const [profession, weapon] of [['MELEE', 'WEAPON_DAO_SAT'], ['MELEE', 'WEAPON_THUONG_TRUC'], ['ARCHER', 'WEAPON_NO_CO_QUAN']]) {
+    const { players, calls } = loaderFor({ profession, weapon });
+    const player = await players.snapshot('u1');
+    assert.equal(calls.length, 1, weapon);
+    assert.equal(calls[0].slot, 'weapon');
+    assert.ok(!player.equipment.weapon, weapon);
+  }
+  const allowed = loaderFor({ profession: 'MELEE', weapon: 'WEAPON_KIEM_GO' });
+  assert.ok((await allowed.players.snapshot('u1')).equipment.weapon);
+  assert.equal(allowed.calls.length, 0);
+});
+
+test('a full bag keeps the old weapon equipped instead of blocking the character load', async () => {
+  const { DomainError } = require('../src/domain');
+  const full = loaderFor({ profession: 'MELEE', weapon: 'WEAPON_DAO_SAT', unequipError: new DomainError('INVENTORY_FULL', 'Túi đồ đã đầy', 409) });
+  assert.ok((await full.players.snapshot('u1')).equipment.weapon);
+  const broken = loaderFor({ profession: 'MELEE', weapon: 'WEAPON_DAO_SAT', unequipError: new Error('db down') });
+  await assert.rejects(broken.players.snapshot('u1'), /db down/);
+});

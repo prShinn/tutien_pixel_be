@@ -1,4 +1,5 @@
 const crypto = require('node:crypto');
+const { PROGRESSION_GATES } = require('../quests/quest-catalog');
 const { DomainError } = require('../domain');
 const { validateRequestId } = require('../inventory/inventory-service');
 const { BALANCE, deriveStats, professionOf, weightedStat, resolveEquipmentModifiers, resolvePassiveModifiers, effectiveMaxVitals, mitigateDamage, skillMpCost, skillEffectAmount, affinityProfile, affinityCritBonus, elementalStrength } = require('../data/balance');
@@ -6,6 +7,7 @@ const { createWorldRuntime } = require('./world-runtime');
 const { findMonsterRoute, clearMonsterSegment } = require('./monster-route');
 const { resolveSkillLevel } = require('../skills/skill-progression');
 const { autoCommonSkillCode, matchesRoot, weaponKindOf } = require('../skills/skill-loadout');
+const { createRoleBalance } = require('../data/role-balance');
 
 const BASE_MOVEMENT_SPEED = 44;
 const PICKUP_RANGE = 22;
@@ -21,6 +23,8 @@ const PROFESSION_RANGE = Object.freeze({
   ARCHER: { basic: 65, skill: { lo: 10, hi: 14, min: 84.5, max: 104 } },
   MAGE: { basic: 71.5, skill: { lo: 8, hi: 10, min: 104, max: 117 } },
 });
+// Tuyệt kỹ Trấn Phái hệ Phong đánh xa hơn các hệ khác (đúng mô tả kỹ năng).
+const WIND_SECRET_RANGE_BONUS = 6;
 // Dung sai độ trễ mạng: vị trí quái/người chơi trên BE có thể lệch vài ô so với hình ảnh client.
 const RANGE_LATENCY_SLACK = 8;
 function basicAttackRange(session, basicAttack) {
@@ -32,6 +36,7 @@ function skillRange(session, skill) {
   const prof = PROFESSION_RANGE[session.profession];
   if (prof) {
     const { lo, hi, min, max } = prof.skill;
+    if (/_BT_PHONG$/.test(String(skill.code || ''))) return max + WIND_SECRET_RANGE_BONUS;
     // Tuyệt kỹ (tầng 5) và Trấn Phái đỉnh cao (_BT_) luôn đạt tầm tối đa của nghề.
     if (Number(skill.tier) >= 5 || /_BT_/.test(String(skill.code || ''))) return max;
     const t = Math.min(1, Math.max(0, (raw - lo) / (hi - lo)));
@@ -59,6 +64,7 @@ const MONSTER_ELEMENT_DEBUFFS = {
 };
 
 function createGameplayService({ io, auth, players, store, catalog, world, quests, cluster = null }) {
+  const roles = catalog.roleBalance || createRoleBalance();
   const runtime = createWorldRuntime({ world, catalog });
   const commandResults = new Map();
   const monsterLocks = new Map();
@@ -340,7 +346,7 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
       const releaseCooldown = cooldown(session, skill ? `skill:${skill.code}` : 'basic', cooldownMs);
       try {
         if (skill) {
-          const mutation = await store.updateVitals(socket.auth.sub, requestId, 'REALTIME_SKILL_ATTACK', { mpCost: skillMpCost(skill, session.maxMp), hp: attackSelfHeal(session, skill), maxHp: session.maxHp, maxMp: session.maxMp });
+          const mutation = await store.updateVitals(socket.auth.sub, requestId, 'REALTIME_SKILL_ATTACK', { mpCost: skillMpCost(skill, session.maxMp), hp: pvpSelfHeal(session, skill), maxHp: session.maxHp, maxMp: session.maxMp });
           session.mp = Number(mutation.result.mp);
           session.hp = Number(mutation.result.hp);
           applyAttackSelfEffects(session, skill);
@@ -351,7 +357,8 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
         const defender = { ...target, def: Number((magic ? derived.mDef : derived.pDef) || 0) / 2, statusEffects: [] };
         const miss = Math.random() < Math.max(0, Math.min(0.35, Number(derived.evasion || 0)));
         const hit = miss ? { damage: 0, critical: false } : damageFor(session, defender, skill, passive, false, basicAttack);
-        const damage = Math.min(Math.max(0, Number(target.hp || 0)), hit.damage);
+        const pvpDamage = hit.damage > 0 ? Math.max(1, Math.round(hit.damage * pvpDamageRate(session, target))) : 0;
+        const damage = Math.min(Math.max(0, Number(target.hp || 0)), pvpDamage);
         if (damage > 0) {
           const mutation = await store.updateVitals(target.userId, `pvp_${crypto.randomUUID()}`, 'PVP_ATTACK', { hp: -damage, maxHp: target.maxHp, maxMp: target.maxMp });
           target.hp = Number(mutation.result.hp);
@@ -703,11 +710,7 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
     if (!portal) throw new DomainError('PORTAL_NOT_FOUND_OR_OUT_OF_RANGE', 'Hãy đứng gần cổng hợp lệ để chuyển bản đồ', 409);
     const target = world.getByCode(targetCode);
     if (!target) throw new DomainError('WORLD_NOT_FOUND', 'Bản đồ đích không tồn tại hoặc chưa publish', 404);
-    const progressionGate = target.code === 'thanh_van_son_coc'
-      ? { questId: 'novice-06-forest-herbs', statuses: ['completed'], message: 'Hãy hoàn thành hành trình hái linh thảo ở Rừng Rậm trước.' }
-      : target.code === 'bach_van_son'
-        ? { questId: 'novice-12-gate-boss', statuses: ['ready', 'completed'], message: 'Cửa ải chưa mở. Hãy đánh bại Trấn Quan Tân Thủ trước.' }
-        : null;
+    const progressionGate = PROGRESSION_GATES[target.code] || null;
     // Điều kiện do Admin cấu hình trên chính portal luôn thắng; luật cứng ở trên chỉ là mặc định cho hai map gốc.
     const gate = portal.requiredQuestId
       ? { questId: portal.requiredQuestId, statuses: ['ready', 'completed'], message: portal.lockedMessage }
@@ -845,7 +848,7 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
               if (!updated) return;
               io.to(roomName(room.mapCode)).emit('monster_update', { monsters: [updated] });
               const source = burnSources.get(burn);
-              if (updated.dead && source) await rewardKill(room.mapCode, monster, source.userId, source.socketId);
+              if (updated.dead && source) await rewardKill(room.mapCode, monster, source.userId, source.socketId, null, source.profession);
             });
           }
           if (monster.dead || isTrainingDummy(monster) || activeStatus(monster, 'stun', now) || activeStatus(monster, 'freeze', now)) continue;
@@ -1127,7 +1130,7 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
     return (monster.statusEffects || []).find((effect) => effect.type === type && effect.expiresAt > now);
   }
 
-  function applyMonsterStatus(monster, skill, passive, socket) {
+  function applyMonsterStatus(monster, skill, passive, socket, profession) {
     const type = String(skill?.effect || '').toLowerCase();
     if (!MONSTER_EFFECTS.has(type) || monster.dead) return;
     const now = Date.now();
@@ -1136,11 +1139,12 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
     if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(value)) return;
     const effect = {
       type,
-      value: Math.max(0, value) * (1 + passive.statusEffectPct),
+      // Sát thương thiêu đốt cũng theo hệ số PvE của nghề người gây hiệu ứng (chốt tại lúc áp).
+      value: Math.max(0, value) * (1 + passive.statusEffectPct) * (type === 'burn' ? roles.combat(profession).pveDamage : 1),
       expiresAt: now + duration * 1000,
       nextTickAt: now + 1000,
     };
-    if (type === 'burn') burnSources.set(effect, { userId: socket.auth.sub, socketId: socket.id });
+    if (type === 'burn') burnSources.set(effect, { userId: socket.auth.sub, socketId: socket.id, profession });
     monster.statusEffects = (monster.statusEffects || []).filter((entry) => entry.type !== type && entry.expiresAt > now);
     monster.statusEffects.push(effect);
   }
@@ -1219,6 +1223,14 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
     return { rarity, hasLuck, exlOptions };
   }
 
+  function pvpDamageRate(attacker, defender) {
+    return roles.pvp().damage * roles.combat(attacker.profession).pvpDamageDealt * roles.combat(defender.profession).pvpDamageTaken;
+  }
+
+  function pvpSelfHeal(session, skill) {
+    return Math.floor(attackSelfHeal(session, skill) * roles.pvp().heal * roles.combat(session.profession).pvpHeal);
+  }
+
   function damageFor(session, monster, skill, passive, secondary, basicAttack) {
     const derived = session.derivedStats || deriveStats(session.stats || {}, session.equipment || {}, session.profession);
     const exl = derived.exl || {};
@@ -1254,7 +1266,7 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
     return { damage: Math.max(1, damage), critical, affinityRelation: affinity.relation, affinityMultiplier };
   }
 
-  function spawnLoot(mapCode, monster) {
+  function spawnLoot(mapCode, monster, dropRate = 1) {
     const table = catalog.getLootTableById(monster.lootTableId);
     const items = catalog.listItems();
     const drops = [];
@@ -1263,7 +1275,7 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
     const dropChance = Number(lootRule.dropChance?.[tierKey] ?? lootRule.dropChance?.NORMAL ?? 1);
     const maxDrops = Math.max(0, Math.floor(Number(lootRule.maxDrops?.[tierKey] ?? lootRule.maxDrops?.NORMAL ?? table.length)));
     const picks = [];
-    if (Math.random() < dropChance) {
+    if (Math.random() < Math.min(1, dropChance * dropRate)) {
       const pool = table.filter((entry) => Number(entry.chance) > 0);
       while (picks.length < maxDrops && pool.length) {
         const total = pool.reduce((sum, entry) => sum + Number(entry.chance), 0);
@@ -1274,7 +1286,7 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
       }
     }
     for (const bonus of lootRule.bonusDrops || []) {
-      if (Math.random() < Number(bonus.chance || 0)) picks.push({ itemId: bonus.itemId, min: 1, max: 1 });
+      if (Math.random() < Math.min(1, Number(bonus.chance || 0) * dropRate)) picks.push({ itemId: bonus.itemId, min: 1, max: 1 });
     }
     for (const entry of picks) {
       const definition = items.find((item) => item.id === entry.itemId || item.maDo === entry.itemId);
@@ -1298,11 +1310,11 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
     return drops;
   }
 
-  async function rewardKill(mapCode, monster, userId, socketId, session = null) {
+  async function rewardKill(mapCode, monster, userId, socketId, session = null, profession = session?.profession) {
     io.to(roomName(mapCode)).emit('monster_death', { id: monster.id });
     // Training dummies are for testing skills only: no loot, leech or quest progress.
     if (isTrainingDummy(monster)) return { drops: [], questState: null };
-    const drops = spawnLoot(mapCode, monster);
+    const drops = spawnLoot(mapCode, monster, roles.reward(profession).dropRate);
     if (session && Number(session.hp || 0) > 0) {
       const exl = session.derivedStats?.exl || {};
       const hpGain = Math.floor(Number(session.maxHp || 100) * Math.min(0.25, Number(exl.hpOnKillPct || 0)));
@@ -1412,9 +1424,11 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
       for (const [index, target] of targets.entries()) {
         if (!target || target.dead) continue;
         const hit = damageFor(session, target, skill, passive, index > 0, basicAttack);
+        const pveRate = roles.combat(session.profession).pveDamage;
+        if (pveRate !== 1 && hit.damage > 0) hit.damage = Math.max(1, Math.round(hit.damage * pveRate));
         const updated = runtime.damageMonster(mapCode, target.id, hit.damage);
         if (!updated) continue;
-        applyMonsterStatus(target, skill, passive, socket);
+        applyMonsterStatus(target, skill, passive, socket, session.profession);
         updates.push({ ...updated, statusEffects: target.statusEffects || [] });
         hits.push({ targetId: target.id, ...hit, hp: updated.hp, maxHp: updated.maxHp, dead: updated.dead, miss: false });
         if (updated.dead) killed.push(target);
@@ -1780,4 +1794,4 @@ function createGameplayService({ io, auth, players, store, catalog, world, quest
   return { command, commandLocal, disconnect, disconnectLocal, playerChangedLocal, playerChanged, applyItemRegen, broadcastAnnouncement, runtime, stop, drain, catalogChanged, worldChanged, close: async () => { stop(); await drain(); } };
 }
 
-module.exports = { createGameplayService };
+module.exports = { createGameplayService, PROFESSION_RANGE, basicAttackRange, skillRange };

@@ -1,5 +1,6 @@
 const seed = require('../data/mock-data');
 const { createProfessionSkills } = require('../data/profession-skills');
+const { createRoleBalance } = require('../data/role-balance');
 const { BALANCE, deriveStats, resolvePassiveModifiers, effectiveMaxVitals, describeEquipment, combatPower } = require('../data/balance');
 const { autoCommonSkillCode, rootLoadout, rootPassiveCodes } = require('../skills/skill-loadout');
 
@@ -45,6 +46,7 @@ function weaponAttack(item) {
 }
 
 function createCatalogService() {
+  const roleBalance = createRoleBalance();
   let items = clone(seed.items);
   let skills = clone([...seed.skills, ...createProfessionSkills()]);
   let monsters = clone(seed.monsterDefs || []);
@@ -111,7 +113,9 @@ function createCatalogService() {
     removeSkillVfxProfile: (skillCode) => { delete skillVfxProfiles[skillCode]; },
     replaceItems: (nextItems) => { items = clone(nextItems); },
     replaceSkills: (nextSkills) => { skills = clone(nextSkills); },
+    roleBalance,
     getAdminCollection: (collection) => {
+      if (collection === 'roleBalance') return roleBalance.records();
       if (collection === 'items') return clone(items);
       if (collection === 'skills') return clone(skills);
       if (collection === 'monsters') return clone(monsters);
@@ -122,6 +126,11 @@ function createCatalogService() {
     applyAdminRecord(collection, id, { data, deleted, version }) {
       const key = collection + ":" + id;
       if (Number(version) <= (recordVersions.get(key) || 0)) return false;
+      if (collection === 'roleBalance') {
+        roleBalance.apply(id, { data, deleted });
+        recordVersions.set(key, Number(version));
+        return true;
+      }
       if (collection === "lootTables") {
         if (deleted) lootTables.delete(id);
         else lootTables.set(id, clone((data && data.entries) || []));

@@ -74,7 +74,7 @@ function createInventoryService({ store, catalog, players }) {
     const item = findItem(itemCode);
     const effect = effectFor(item, mode);
     if (count > 1 && effect.kind !== 'cultivation') throw new DomainError('INVALID_QUANTITY', 'Vật phẩm này chỉ dùng từng cái một');
-    const mutation = await store.useInventoryItem(userId, requestId, item.id, operation, effect, count);
+    const mutation = await store.useInventoryItem(userId, requestId, item.id, operation, effect, count, catalog.roleBalance?.reward);
     return { player: players.decorate(mutation.player), result: mutation.result };
   }
 

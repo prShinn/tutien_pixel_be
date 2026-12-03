@@ -68,7 +68,7 @@ function fakeSocket(id = 'socket_test') {
   };
 }
 
-function makeHarness({ player = makePlayer(), maps, skills = [], lootTables = {}, items = [] } = {}) {
+function makeHarness({ player = makePlayer(), maps, skills = [], lootTables = {}, items = [], roleBalance } = {}) {
   const current = structuredClone(player);
   const mapsByCode = new Map(maps || [['field', makeMap('field')], ['target', makeMap('target')]]);
   const broadcastEvents = [];
@@ -129,6 +129,7 @@ function makeHarness({ player = makePlayer(), maps, skills = [], lootTables = {}
   let monsterCatalog = [];
   let monsterCatalogRevision = 0;
   const catalog = {
+    roleBalance,
     listItems: () => structuredClone(items),
     listSkills: () => structuredClone(skills),
     listMonsters: () => structuredClone(monsterCatalog),

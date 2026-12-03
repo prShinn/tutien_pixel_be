@@ -1,7 +1,8 @@
 const { DomainError } = require('./domain');
 const crypto = require('node:crypto');
 const { breakthroughThreshold, professionOf, defaultProfessionFor } = require('./data/balance');
-const { starterLoadout } = require('./skills/skill-loadout');
+const { starterLoadout, weaponKindOf } = require('./skills/skill-loadout');
+const { PROFESSIONS } = require('./data/profession-skills');
 const { validateRequestId } = require('./inventory/inventory-service');
 
 const statKeys = ['str', 'agi', 'vit', 'ene'];
@@ -101,7 +102,23 @@ function createPlayerService({ store, catalog, world }) {
     });
   }
 
-  async function snapshot(userId) { return decorate(await store.playerSnapshot(userId)); }
+  // Nhân vật cũ còn cầm vũ khí mà nghề không dùng được nữa (đao, thương, nỏ...): tự tháo về túi khi tải nhân vật.
+  // Túi đầy / nhân vật đang trọng thương thì store từ chối: giữ nguyên, lần tải sau thử lại.
+  async function releaseForbiddenWeapon(userId, player) {
+    const allowed = PROFESSIONS[player.profession]?.weaponKinds;
+    const kind = weaponKindOf(player.equipment);
+    if (!allowed || !kind || allowed.includes(kind)) return player;
+    try {
+      const mutation = await store.unequipItem(userId, `auto-unequip-${crypto.randomUUID()}`, 'weapon');
+      return decorate(mutation.player);
+    } catch (error) {
+      if (!(error instanceof DomainError)) throw error;
+      // Một lượt tải song song có thể đã tháo trước: đọc lại để không trả dữ liệu cũ.
+      return error.code === 'EQUIPMENT_NOT_FOUND' ? decorate(await store.playerSnapshot(userId)) : player;
+    }
+  }
+
+  async function snapshot(userId) { return releaseForbiddenWeapon(userId, decorate(await store.playerSnapshot(userId))); }
 
   async function power(userId) {
     const player = await snapshot(userId);

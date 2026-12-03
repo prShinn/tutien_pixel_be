@@ -1,10 +1,11 @@
 const { DomainError } = require('../domain');
 const { BALANCE } = require('../data/balance');
 const { PROFESSIONS, createProfessionSkills } = require('../data/profession-skills');
-const { QUEST_DEFINITIONS } = require('../quests/quest-catalog');
-const { validateQuestDefinition } = require('../quests/quest-service');
+const { parseRoleBalance } = require('../data/role-balance');
+const { QUEST_DEFINITIONS, PROGRESSION_GATES } = require('../quests/quest-catalog');
+const { validateQuestDefinition, assertQuestGraph } = require('../quests/quest-service');
 
-const EDITABLE = new Set(['quests', 'items', 'skills', 'monsters', 'alchemyRecipes', 'lootTables']);
+const EDITABLE = new Set(['quests', 'items', 'skills', 'monsters', 'alchemyRecipes', 'lootTables', 'roleBalance']);
 const VALID_ITEM_TYPES = new Set(BALANCE.itemTaxonomy?.types || [
   'EQUIPMENT', 'ENHANCE_GEM', 'PROTECT_CHARM', 'POTION', 'CONSUME', 'STONE',
   'ELEMSTONE', 'LINDAN', 'BREAKTHROUGH_PILL', 'MATERIAL', 'MAT', 'BAG_EXPAND', 'STAT_RESET', 'EXCHANGE_XU',
@@ -477,6 +478,14 @@ function createAdminContentService({ store, catalog, world, quests, onCatalogCha
 
   // Các bản ghi khác đang tham chiếu tới (collection, id); xóa khi còn tham chiếu sẽ làm quái hết rớt đồ,
   // công thức luyện đan hỏng hoặc nhiệm vụ không hoàn thành được mà không có cảnh báo nào.
+  function assertNotGate(quest) {
+    if (!quest.hidden) return;
+    const portals = (world.listSummaries?.() || []).flatMap((entry) => world.getByCode?.(entry.code)?.portals || []);
+    if (Object.values(PROGRESSION_GATES).some((gate) => gate.questId === quest.id) || portals.some((portal) => portal.requiredQuestId === quest.id)) {
+      throw new DomainError('QUEST_IN_USE', 'Không thể ẩn: có cổng bản đồ đang yêu cầu nhiệm vụ này', 409);
+    }
+  }
+
   function contentReferences(collection, id) {
     const refs = [];
     const matches = (value) => value === id;
@@ -507,7 +516,8 @@ function createAdminContentService({ store, catalog, world, quests, onCatalogCha
         if (item.id !== id && matches(item.nextQualityItemCode)) refs.push(`vật phẩm ${item.id}`);
       }
       for (const quest of quests.list?.() || []) {
-        if (matches(quest.targetItemId) || (quest.rewards || []).some((reward) => reward?.type === 'item' && matches(reward.itemId))) refs.push(`nhiệm vụ ${quest.id}`);
+        if (matches(quest.targetItemId) || (quest.rewards || []).some((reward) => reward?.type === 'item' && matches(reward.itemId))
+            || (quest.requirements?.items || []).some((cost) => matches(cost.itemId))) refs.push(`nhiệm vụ ${quest.id}`);
       }
     }
     return refs;
@@ -528,13 +538,13 @@ function createAdminContentService({ store, catalog, world, quests, onCatalogCha
       catch { process.stderr.write('{"level":"error","event":"catalog_notification_failed"}\n'); }
       return;
     }
-    if (!['items', 'skills', 'monsters', 'alchemyRecipes', 'lootTables'].includes(collection)) return refreshCatalog(collection);
+    if (!['items', 'skills', 'monsters', 'alchemyRecipes', 'lootTables', 'roleBalance'].includes(collection)) return refreshCatalog(collection);
     if (!catalog.applyAdminRecord(collection, id, saved)) return;
     try { onCatalogChange(collection, id, saved); }
     catch { process.stderr.write('{"level":"error","event":"catalog_notification_failed"}\n'); }
   }
   function baseRecords(collection) {
-    if (['items', 'skills', 'alchemyRecipes', 'lootTables'].includes(collection)) return catalog.getAdminCollection(collection);
+    if (['items', 'skills', 'alchemyRecipes', 'lootTables', 'roleBalance'].includes(collection)) return catalog.getAdminCollection(collection);
     if (collection === 'monsters') return catalog.listMonsters();
     if (collection === 'quests') return QUEST_DEFINITIONS.map((entry) => ({ ...entry }));
     if (collection === 'npcs') return world.listAdminWorlds().flatMap((entry) => entry.npcs || []);
@@ -611,7 +621,12 @@ function createAdminContentService({ store, catalog, world, quests, onCatalogCha
     if (collection === 'skills') input = parseSkill(input, catalog);
     if (collection === 'alchemyRecipes') input = parseAlchemyRecipe(input, catalog);
     if (collection === 'lootTables') input = parseLootTable(input, catalog);
+    if (collection === 'roleBalance') input = parseRoleBalance(input);
     if (collection === 'quests') input = validateQuestDefinition(input, catalog.listItems(), world.listSummaries(), catalog.listMonsters());
+    if (collection === 'quests') {
+      assertQuestGraph(input, quests.list?.() || QUEST_DEFINITIONS);
+      assertNotGate(input);
+    }
     const id = recordId(collection, input);
     if (!id) throw new DomainError('CONTENT_ID_REQUIRED', 'Bản ghi cần có id hoặc code');
     if (await findRecord(collection, id)) throw new DomainError('CONTENT_EXISTS', 'Bản ghi đã tồn tại', 409);
@@ -635,12 +650,33 @@ function createAdminContentService({ store, catalog, world, quests, onCatalogCha
       const typeChanged = nextType && prevType && String(nextType).toUpperCase() !== String(prevType).toUpperCase();
       const base = typeChanged ? { id, maDo: id, ...(previous.img ? { img: previous.img } : {}) } : previous;
       input = parseItem({ ...base, ...input, id }, catalog);
+      const stackOnly = (quests.list?.() || []).find((quest) => (quest.requirements?.items || []).some((cost) => cost.itemId === id)
+        || (quest.turnInItems && quest.targetItemId === id));
+      if (stackOnly && String(input.type || input.loai).toUpperCase() === 'EQUIPMENT') {
+        throw new DomainError('CONTENT_IN_USE', `Không thể đổi ${id} thành trang bị: nhiệm vụ ${stackOnly.id} đang thu vật phẩm này`, 409);
+      }
     }
     if (collection === 'skills') input = parseSkill({ ...previous, ...input, id, code: previous.code || id }, catalog, { existing: true });
     if (collection === 'alchemyRecipes') input = parseAlchemyRecipe({ ...previous, ...input, id, code: previous.code || id }, catalog);
     if (collection === 'lootTables') input = parseLootTable({ ...previous, ...input, id }, catalog);
-    if (collection === 'quests') input = validateQuestDefinition({ ...previous, ...input, id }, catalog.listItems(), world.listSummaries(), catalog.listMonsters());
-    const document = ['items', 'alchemyRecipes', 'lootTables'].includes(collection)
+    if (collection === 'roleBalance') {
+      // Gộp theo từng nhóm hệ số để sửa một số không làm mất các số khác.
+      const merged = { ...previous, id };
+      for (const [key, value] of Object.entries(input)) {
+        // null = bỏ ghi đè (cả nhóm hoặc từng hệ số) để quay về kế thừa từ default/mặc định trong code.
+        if (value === null) { delete merged[key]; continue; }
+        merged[key] = value && typeof value === 'object' && !Array.isArray(value)
+          ? Object.fromEntries(Object.entries({ ...previous[key], ...value }).filter(([, number]) => number !== null))
+          : value;
+      }
+      input = parseRoleBalance(merged);
+    }
+    if (collection === 'quests') {
+      input = validateQuestDefinition({ ...previous, ...input, id }, catalog.listItems(), world.listSummaries(), catalog.listMonsters());
+      assertQuestGraph(input, quests.list?.() || QUEST_DEFINITIONS);
+      assertNotGate(input);
+    }
+    const document = ['items', 'alchemyRecipes', 'lootTables', 'roleBalance', 'quests'].includes(collection)
       ? { ...input, id: previous.id || id }
       : { ...previous, ...input, id: previous.id || id };
     const saved = await store.mutateAdminContent(actorId, collection, id, document, false, requestId, false, found.version);
@@ -650,6 +686,7 @@ function createAdminContentService({ store, catalog, world, quests, onCatalogCha
 
   async function remove(collection, id, actorId, requestId) {
     if (!EDITABLE.has(collection) || collection === 'quests') throw new DomainError('CONTENT_READ_ONLY', 'Quest được giữ để bảo vệ tiến độ của người chơi', 403);
+    if (collection === 'roleBalance') throw new DomainError('CONTENT_READ_ONLY', 'Cấu hình vai trò không xóa được, gửi null cho hệ số cần bỏ ghi đè', 403);
     const found = await findRecord(collection, id);
     if (!found) throw new DomainError('CONTENT_NOT_FOUND', 'Bản ghi nội dung không tồn tại', 404);
     const usedBy = contentReferences(collection, id);

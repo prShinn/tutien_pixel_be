@@ -57,7 +57,8 @@ async function createApp() {
   await store.init();
 
   const catalog = createCatalogService();
-  const [worldOverrides, itemOverrides, skillOverrides, monsterOverrides, questOverrides, alchemyRecipeOverrides, lootTableOverrides, vfxProfiles] = await Promise.all([
+  const [worldOverrides, itemOverrides, skillOverrides, monsterOverrides, questOverrides, alchemyRecipeOverrides, lootTableOverrides, vfxProfiles, roleBalanceOverrides] = await Promise.all([
+
     store.listAdminWorlds(),
     store.listAdminContentRecords('items'),
     store.listAdminContentRecords('skills'),
@@ -66,6 +67,7 @@ async function createApp() {
     store.listAdminContentRecords('alchemyRecipes'),
     store.listAdminContentRecords('lootTables'),
     store.listAdminSkillVfx(),
+    store.listAdminContentRecords('roleBalance'),
   ]);
   for (const record of itemOverrides) catalog.applyAdminRecord('items', record.id, record);
   catalog.applyAdminCollection('skills', mergeContentOverrides(catalog.getAdminCollection('skills'), skillOverrides, (skill) => skill.code || skill.id));
@@ -73,6 +75,7 @@ async function createApp() {
   for (const record of alchemyRecipeOverrides) catalog.applyAdminRecord('alchemyRecipes', record.id, record);
   for (const record of lootTableOverrides) catalog.applyAdminRecord('lootTables', record.id, record);
   for (const [skillCode, profile] of Object.entries(vfxProfiles)) catalog.setSkillVfxProfile(skillCode, profile);
+  for (const record of roleBalanceOverrides) catalog.applyAdminRecord('roleBalance', record.id, record);
   catalog.enforceShopPolicy();
   store.bindCatalog?.({
     get items() { return catalog.listItems(); },
@@ -89,7 +92,7 @@ async function createApp() {
   const alchemy = createAlchemyService({ store, catalog, players });
   const equipment = createEquipmentService({ store, catalog, players });
   const skills = createSkillService({ store, catalog, players });
-  const quests = createQuestService({ store, catalog, world, initialOverrides: questOverrides });
+  const quests = createQuestService({ store, catalog, world, players, initialOverrides: questOverrides });
   const skillVfx = createSkillVfxService({ store, catalog });
   const shop = createShopService({ store, catalog, players });
   const mail = createMailService({ store, catalog, players });
@@ -239,7 +242,7 @@ async function createApp() {
     if (realtimeAdapter.enabled) io.serverSideEmit("admin_catalog_committed", collection, id);
   } });
   if (realtimeAdapter.enabled) io.on("admin_catalog_committed", (collection, id) => {
-    if (!["items", "monsters", "skills", "quests", "alchemyRecipes", "lootTables"].includes(collection) || typeof id !== "string") return;
+    if (!["items", "monsters", "skills", "quests", "alchemyRecipes", "lootTables", "roleBalance"].includes(collection) || typeof id !== "string") return;
     if (collection === "quests") {
       void store.listAdminContentRecords("quests").then((records) => {
         quests.applyOverrides(records);
